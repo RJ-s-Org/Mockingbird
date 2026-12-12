@@ -3330,6 +3330,56 @@ type Query { user(login: String!): User }
     assert_eq!(user["other"]["stars"], 5, "{}", read.body);
 }
 
+/// A root field looked up by two of its own values (`repository(owner:, name:)`)
+/// answers the values it was asked for, whatever the model drew (the persona's other
+/// repository); the record is stored under them, so the same lookup again finds it,
+/// and an argument naming a member of another kind (`owner`, an object) stays as
+/// drawn.
+#[tokio::test]
+async fn a_root_lookup_by_two_arguments_answers_them() {
+    const SDL: &str = r#"
+type Owner { login: String! }
+type Repo { id: ID! name: String! owner: Owner! stars: Int! }
+type Query { repository(owner: String!, name: String!): Repo }
+"#;
+    let provider = scripted(vec![
+        json!({"__typename": "Repo", "id": "R_1", "name": "trellis",
+        "owner": {"__typename": "Owner", "login": "acme"}, "stars": 3}),
+    ]);
+    let base = serve(MockRuntime::new(
+        "gh",
+        Arc::new(compile(SDL.as_bytes()).unwrap()),
+        Arc::new(Engine::new(
+            Some(provider.clone() as Arc<dyn Provider>),
+            EngineConfig::default(),
+        )),
+        Arc::new(MemoryStore::new(Duration::from_secs(3600))),
+    ))
+    .await;
+    let query = |selected: &str| json!({"query": format!(r#"{{ repository(owner: "acme", name: "sprocket") {{ {selected} }} }}"#)});
+    let read = post(
+        &base,
+        query("id name owner { login }"),
+        &[("x-mockingbird-session", "s1")],
+    )
+    .await;
+    let repo = &read.body["data"]["repository"];
+    assert_eq!(repo["name"], "sprocket", "{}", read.body);
+    assert_eq!(repo["owner"]["login"], "acme", "{}", read.body);
+    // Asked again: the record held under it answers.
+    let again = post(
+        &base,
+        query("id owner { login }"),
+        &[("x-mockingbird-session", "s1")],
+    )
+    .await;
+    assert_eq!(
+        again.body["data"]["repository"]["id"], repo["id"],
+        "{}",
+        again.body
+    );
+}
+
 /// A parent read once does not answer a later lookup of another value with the record
 /// it held (aliased or not), and a lookup answered `null` stays `null`.
 #[tokio::test]
