@@ -14,7 +14,7 @@ fn offline() -> Engine {
     Engine::new(None, EngineConfig::default())
 }
 
-fn ctx() -> GenerationContext<'static> {
+pub(crate) fn ctx() -> GenerationContext<'static> {
     GenerationContext {
         related: &[],
         target: None,
@@ -212,4 +212,56 @@ fn with_every_value_tied_to_errors_every_value_is_still_drawn() {
     );
     let codes = codes(&bundle);
     assert!(codes.len() > 2, "{codes:?}");
+}
+
+/// `optimize` as in [`contract`], its `200` and `422` each with `extra` YAML on their
+/// media type (a media-type example) and no schema example.
+fn contract_with_media(success: &str, error: &str) -> Bundle {
+    let src = format!(
+        r##"
+openapi: 3.0.3
+info: {{title: Routing, version: "1"}}
+components:
+  schemas:
+    Trip:
+      type: object
+      required: [code]
+      properties:
+        code: {{type: string, enum: [Fine, NoRoute, NoSegment, InvalidInput]}}
+paths:
+  /trips/{{coordinates}}:
+    get:
+      operationId: optimize
+      parameters: [{{name: coordinates, in: path, required: true, schema: {{type: string}}}}]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {{$ref: "#/components/schemas/Trip"}}
+              {success}
+        "422":
+          description: Unprocessable
+          content:
+            application/json:
+              schema: {{type: object, properties: {{code: {{type: string}}}}}}
+              {error}
+"##
+    );
+    compile(src.as_bytes()).unwrap()
+}
+
+#[test]
+fn the_value_a_media_type_example_uses_is_drawn() {
+    let bundle = contract_with_media("example: {code: NoSegment}", "");
+    assert_eq!(codes(&bundle), BTreeSet::from(["NoSegment".to_owned()]));
+}
+
+#[test]
+fn values_an_error_media_type_example_shows_are_not_drawn() {
+    let bundle = contract_with_media(
+        "",
+        "examples: {route: {value: {code: NoRoute}}, segment: {value: {code: NoSegment}}, input: {value: {code: InvalidInput}}}",
+    );
+    assert_eq!(codes(&bundle), BTreeSet::from(["Fine".to_owned()]));
 }

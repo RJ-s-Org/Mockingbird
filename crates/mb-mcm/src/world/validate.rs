@@ -2774,6 +2774,7 @@ mod tests {
                         schema: Some(schema.clone()),
                         headers: Map::new(),
                         description: None,
+                        examples: Vec::new(),
                     }],
                     resource_type: None,
                     identity: None,
@@ -2822,6 +2823,7 @@ mod tests {
             schema: None,
             headers: Map::new(),
             description: None,
+            examples: Vec::new(),
         });
     }
 
@@ -4655,6 +4657,7 @@ mod tests {
             schema: None,
             headers: [("X-Other".to_owned(), json!({}))].into_iter().collect(),
             description: None,
+            examples: Vec::new(),
         });
         b
     }

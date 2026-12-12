@@ -654,6 +654,14 @@ pub struct OutputVariant {
     /// it says more than the status's reason phrase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The body examples a JSON response's media type gives (OpenAPI 3
+    /// `content.<json>.example` or its `examples` entries' values, Swagger 2
+    /// `examples.<json>`), in the order given, each list in them cut to its first item.
+    /// Kept apart from `schema`, so a prompt does not carry them: the faker reads them
+    /// (an enum member's success value, an id's shape). A schema's own examples stay
+    /// in the schema.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<Value>,
 }
 
 /// How an operation names the resource it acts on.

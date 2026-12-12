@@ -274,6 +274,7 @@ fn operation(id: String, service: &ServiceDescriptor, method: &MethodDescriptor)
             schema: Some(def_ref(output.full_name())),
             headers: Default::default(),
             description: None,
+            examples: Vec::new(),
         }],
         identity: identity(method, resource_type.as_deref()),
         resource_type,

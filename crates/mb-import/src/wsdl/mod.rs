@@ -1103,6 +1103,7 @@ impl<'a> Wsdl<'a> {
             schema: output,
             headers: Default::default(),
             description: None,
+            examples: Vec::new(),
         }];
         if let Some(fault) = self.fault(xsd, op)? {
             outputs.push(OutputVariant {
@@ -1111,6 +1112,7 @@ impl<'a> Wsdl<'a> {
                 schema: Some(fault),
                 headers: Default::default(),
                 description: None,
+                examples: Vec::new(),
             });
         }
         Ok(Operation {

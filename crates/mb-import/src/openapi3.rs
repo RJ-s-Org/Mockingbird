@@ -3,7 +3,7 @@
 use crate::heuristics::{
     apply_action_routes, infer_identity, infer_kind, infer_resource_type, resource_hint,
 };
-use crate::schema::{collect_refs, defs_name, normalize_schema};
+use crate::schema::{MAX_MEDIA_EXAMPLES, collect_refs, cut_lists, defs_name, normalize_schema};
 use crate::security::compile_security;
 use crate::{Ctx, ImportError};
 use mb_mcm::{
@@ -510,6 +510,31 @@ fn json_media(content: &Map<String, Value>) -> Option<(&String, &Value)> {
         .or_else(|| content.iter().find(|(k, _)| is_json_media(k)))
 }
 
+/// The body examples a JSON media type object gives, for
+/// [`OutputVariant::examples`]: its `example`, then its `examples` entries' values (in
+/// name order, `$ref`s to `#/components/examples` followed), at most
+/// [`MAX_MEDIA_EXAMPLES`] distinct ones, each [`cut_lists`]. An entry that does not
+/// resolve, or gives only an `externalValue`, is left out.
+fn media_examples(doc: &Value, media: &Value) -> Vec<Value> {
+    let named = media
+        .get("examples")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|e| e.values())
+        .filter_map(|entry| {
+            let entry = deref(doc, entry, "").ok()?;
+            Some(example_value(doc, entry.get("value")?))
+        });
+    let mut out: Vec<Value> = Vec::new();
+    for example in media.get("example").into_iter().chain(named) {
+        let example = cut_lists(example);
+        if out.len() < MAX_MEDIA_EXAMPLES && !out.contains(&example) {
+            out.push(example);
+        }
+    }
+    out
+}
+
 fn schema_of(media: &Value) -> Value {
     media
         .get("schema")
@@ -675,7 +700,7 @@ fn compile_outputs(
         let headers = response_headers(doc, resp, &rat, op_id, ctx);
         let variants: Vec<OutputVariant> = selectors
             .into_iter()
-            .map(|selector| output_variant(resp, selector, headers.clone()))
+            .map(|selector| output_variant(doc, resp, selector, headers.clone()))
             .collect();
         if let Some(variant) = variants.first()
             && variant.schema.is_none()
@@ -709,6 +734,7 @@ fn compile_outputs(
 
 /// The variant of response `resp` for `selector`, with its `headers`.
 fn output_variant(
+    doc: &Value,
     resp: &Value,
     selector: StatusSelector,
     headers: Map<String, Value>,
@@ -743,12 +769,17 @@ fn output_variant(
             },
         },
     };
+    let examples = match (event_stream, content.and_then(json_media)) {
+        (None, Some((_, media))) => media_examples(doc, media),
+        _ => Vec::new(),
+    };
     OutputVariant {
         status: selector,
         content_type,
         schema,
         headers,
         description: response_description(resp, selector),
+        examples,
     }
 }
 

@@ -3670,8 +3670,9 @@ fn a_lone_list_of_summaries_takes_the_type_whose_record_they_summarize() {
 /// type's `examples` entry (its `value` a `$ref` to a `components/examples` entry,
 /// followed) and of its
 /// `example` (a list's first record), the record's string members holding an absolute
-/// URL or a path, and those one object down; nothing else, and no example served.
-/// The bundle is otherwise what the contract compiles to without the examples.
+/// URL or a path, and those one object down; nothing else, and no example in a schema.
+/// The bundle is otherwise what the contract compiles to without the examples, but for
+/// the examples each response keeps on its own (see `media_examples`).
 #[test]
 fn response_example_links_are_kept_beside_the_served_schema() {
     let contract = r##"
@@ -3781,8 +3782,12 @@ components:
     assert_ne!(bare, contract);
     let without = compile(bare.as_bytes()).unwrap();
     assert!(without.example_links.is_empty());
-    assert_eq!(bundle.operations, without.operations);
+    let mut operations = bundle.operations.clone();
+    for variant in operations.iter_mut().flat_map(|op| op.outputs.iter_mut()) {
+        variant.examples.clear();
+    }
+    assert_eq!(operations, without.operations);
     assert_eq!(bundle.defs, without.defs);
-    let served = serde_json::to_string(&bundle.operations).unwrap();
-    assert!(!served.contains("merge/12"), "{served}");
+    let schemas = serde_json::to_string(&operations).unwrap();
+    assert!(!schemas.contains("merge/12"), "{schemas}");
 }

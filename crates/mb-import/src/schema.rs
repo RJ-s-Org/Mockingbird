@@ -277,6 +277,25 @@ pub(crate) fn defs_name(r: &str) -> Option<&str> {
     r.strip_prefix(DEFS_PREFIX)
 }
 
+/// The most body examples a response keeps ([`mb_mcm::OutputVariant::examples`]).
+pub(crate) const MAX_MEDIA_EXAMPLES: usize = 4;
+
+/// `example` with every list in it cut to its first item: what an offline answer
+/// reads of a body example is its members' values and shapes, and a list of thirty
+/// repositories gives those in its first.
+pub(crate) fn cut_lists(example: &Value) -> Value {
+    match example {
+        Value::Array(items) => Value::Array(items.first().map(cut_lists).into_iter().collect()),
+        Value::Object(members) => Value::Object(
+            members
+                .iter()
+                .map(|(k, v)| (k.clone(), cut_lists(v)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 #[cfg(test)]
 mod perf {
     use super::collect_refs;
