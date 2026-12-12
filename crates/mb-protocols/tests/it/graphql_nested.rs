@@ -850,3 +850,35 @@ async fn an_untyped_held_reference_under_an_interface_takes_its_one_member_menti
     assert_eq!(held.data["author"], user, "{}", held.data);
     assert_eq!(held.data["repository"], repo, "{}", held.data);
 }
+
+const UNWRAPPED: &str = r"
+type Query { user(id: ID!): User org(id: ID!): Org }
+type Org { id: ID! name: String }
+type User { id: ID! name: String org: Org }
+type Mutation { renameUser(id: ID!, name: String!): User }
+";
+
+#[tokio::test]
+async fn a_mutation_returning_its_record_gives_its_arguments_to_that_record_only() {
+    // `renameUser` returns the user itself; the org it embeds isn't what `name` names.
+    let base = serve_sdl(
+        UNWRAPPED,
+        vec![
+            json!({"__typename": "User", "id": "U_1", "name": "New",
+                "org": {"__typename": "Org", "id": "O_1"}}),
+            // A read the session can't answer is generated: this org's name.
+            json!({"__typename": "Org", "id": "O_1", "name": "Generated"}),
+        ],
+    )
+    .await;
+    gql(
+        &base,
+        r#"mutation { renameUser(id: "U_1", name: "New") { id name org { id } } }"#,
+    )
+    .await;
+    let read = gql(&base, r#"{ user(id: "U_1") { name org { id name } } }"#).await;
+    assert_eq!(read["user"]["name"], "New", "{read}");
+    assert_ne!(read["user"]["org"]["name"], "New", "{read}");
+    let org = gql(&base, r#"{ org(id: "O_1") { name } }"#).await;
+    assert_ne!(org["org"]["name"], "New", "{org}");
+}

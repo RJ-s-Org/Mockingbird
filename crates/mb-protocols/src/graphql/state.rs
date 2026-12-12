@@ -102,12 +102,12 @@ pub(crate) fn written_objects(
     update: bool,
 ) -> Vec<(StoredResource, Role)> {
     let found = walked(bundle, op, sel, body, args);
-    let top = found.iter().map(|(_, d, _, _)| *d).min().unwrap_or(0);
+    let top_depth = top(found.iter().map(|(_, d, _, _)| *d));
     let mut named = Vec::new();
     ids_named(args, &mut named, 0);
     let mut roles: Vec<Role> = Vec::with_capacity(found.len());
     for (record, depth, _, item_of) in &found {
-        let role = if *depth <= top || named.contains(&record.id) {
+        let role = if *depth <= top_depth || named.contains(&record.id) {
             Role::Own
         } else if !update && item_of.and_then(|i| roles.get(i)) == Some(&Role::Own) {
             Role::Item
@@ -152,9 +152,9 @@ fn walked(
     walk.value(schema, sel, body, 0, None);
     if mode(op) == Some(Store::Merge) {
         let inputs = scalar_args(args);
-        let nearest = nearest(walk.found.iter().map(|(_, d)| *d));
+        let top_depth = top(walk.found.iter().map(|(_, d)| *d));
         for (resource, depth) in &mut walk.found {
-            if *depth <= nearest {
+            if *depth <= top_depth {
                 fill_from_args(bundle, resource, &inputs);
             }
         }
@@ -167,10 +167,11 @@ fn walked(
         .collect()
 }
 
-/// The depth of the records nearest a mutation payload's top (at least 1), of the
-/// `depths` they were found at: what its input writes.
-fn nearest(depths: impl Iterator<Item = usize>) -> usize {
-    depths.min().unwrap_or(0).max(1)
+/// The depth of the records nearest a mutation payload's top, of the `depths` they
+/// were found at: what its input writes (the payload's `issue`, or the record a
+/// mutation returns itself, not the records that one embeds).
+fn top(depths: impl Iterator<Item = usize>) -> usize {
+    depths.min().unwrap_or(0)
 }
 
 /// The `id` values of the objects in `members` (a mutation's arguments), its input
