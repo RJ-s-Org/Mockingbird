@@ -1,5 +1,7 @@
 # Trial: django-anymail on Postmark (holdout, transactional email)
 
+**Status (2026-12-12):** 5/5 tests with the model on 2026-12-12 (`main` `2f3b8bbc`, a fresh agent given the prompt below), the same as model off. See the [status table](README.md#status-2026-12-12).
+
 This trial ran [anymail/django-anymail](https://github.com/anymail/django-anymail) on 2026-11-11, cloned from `main`. It was the first holdout trial on a transactional email API. Anymail sends Django's email through each provider's HTTP API, and its live integration tests (`tests/test_postmark_integration.py`) call the real Postmark API.
 
 | | |

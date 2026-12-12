@@ -5,6 +5,12 @@ A small Go package that lists a repository's open issues and pull requests with
 calls `https://api.github.com` like any go-github program; the test reaches the
 [GitHub REST example](../../apis/github-rest)'s contract through `mockingbird proxy`.
 
+**Trial status (2026-12-12):** a fresh Claude Code agent, given one prompt and only the
+Mockingbird plugin, mocked GitHub for this app and wrote its own test. That agent's 3 tests
+passed with the model on; the model-off agent's 4 tests passed too
+([trial](../../../docs/trials/go-github.md),
+[status table](../../../docs/trials/README.md#status-2026-12-12)).
+
 | File | |
 | --- | --- |
 | [`digest.go`](digest.go) | `Run(ctx, httpClient, token, owner, repo)`: list, summarise, post |

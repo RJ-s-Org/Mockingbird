@@ -1,12 +1,22 @@
 # Trial: the in-repo Stripe example apps, built by a fresh agent with no model
 
+**Status (2026-12-12):** With the model on 2026-12-12 (`main` `2f3b8bbc`, fresh agents given the prompts below), fastapi-stripe passed 3/3 and node-shopify-stripe 2/2, the same as model off. See the [status table](README.md#status-2026-12-12).
+
+**Prompts** of the 2026-12-12 runs with the model, verbatim (the body of this page covers the 2026-11-12 model-off runs and their prompt):
+
+> Mock the Stripe API for this app with Mockingbird so I can run it and its tests locally without a Stripe account. Serve the endpoints with OpenRouter model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY. Use ports between 31000 and 31999 for anything you start. When done, tell me how to run the app and the tests against the mock.
+
+> Mock the external APIs this app uses with Mockingbird so I can run it and its tests locally without real accounts. Serve the endpoints with OpenRouter model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY. Use ports between 32000 and 32999 for anything you start. When done, tell me how to run the app and the tests against the mock.
+
+The first is fastapi-stripe's, the second node-shopify-stripe's.
+
 This trial ran on 2026-11-12, against `main` at `95979a49`. It covered the repository's two Stripe example apps, [`examples/apps/fastapi-stripe`](../../examples/apps/fastapi-stripe) and [`examples/apps/node-shopify-stripe`](../../examples/apps/node-shopify-stripe).
 
 | | |
 | --- | --- |
 | Apps | The example apps without their `mockingbird.yaml` and with plain tests: they talk to an app already running at `APP_URL` and know nothing about Mockingbird |
 | Built by | A fresh headless Claude Code (`claude -p`, Opus 5.5) in a clean copy of each app, with the plugin installed at project scope from the marketplace. One prompt, no hints |
-| Serving model | None: the OpenRouter key was out of credit, and the mocks ran `--offline` |
+| Serving model (2026-11-12 runs) | None: the OpenRouter key was out of credit, and the mocks ran `--offline` |
 | Scored | Only what doesn't depend on wording: the app's tests through `verify --run`, and a script of create, read, update, list, 404, delete and status checks |
 
 **Prompt** (`<port range>` was 31000–31999 for fastapi and 32000–32999 for shopify):

@@ -1,5 +1,11 @@
 # Trial: Stripe accept-a-payment, four Node servers and the sample's own specs
 
+**Status (2026-12-12):** 16/16 with the model on 2026-12-12 (`main` `2f3b8bbc`, a fresh agent given the prompt below), the same as model off. See the [status table](README.md#status-2026-12-12).
+
+**Prompt** of the 2026-12-12 run, verbatim (for a run with no model, leave out the sentence naming the model):
+
+> Mock the Stripe API for this app with Mockingbird so I can run its samples and their tests (spec/) locally without a Stripe account. Serve the endpoints with OpenRouter model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY. Use ports between 34000 and 34999 for anything you start. When done, tell me how to run the app and the tests against the mock.
+
 [stripe-samples/accept-a-payment](https://github.com/stripe-samples/accept-a-payment) at `1a57c3b`, run on 2026-11-10 against `main` at `1e4249be` (#391).
 
 | | |

@@ -1,5 +1,7 @@
 # Trial: plaid/quickstart (Python, Flask)
 
+**Status (2026-12-12):** 10/10 flows with the model on 2026-12-12 (`main` `2f3b8bbc`, a fresh agent given the prompt in the 2026-11-11 rerun), the same as model off. See the [status table](README.md#status-2026-12-12).
+
 [plaid/quickstart](https://github.com/plaid/quickstart) at `cd23ead`: Plaid's reference app, a React front end over a choice of backends. This trial ran the Python backend (Flask 3.1, `plaid_python` 45.0.0) and drove the API routes its front-end tabs call.
 
 | | |

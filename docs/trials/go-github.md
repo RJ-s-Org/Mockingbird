@@ -1,5 +1,7 @@
 # Trial: go-github digest (Go, GitHub REST), fresh agent (2026-11-12)
 
+**Status (2026-12-12):** 3/3 tests with the model on 2026-12-12 at 04:29 UTC (`main` `2f3b8bbc`); model off 4/4 (that agent wrote 4 tests, this one 3). The agent chose `--offline` (its prompt had no model sentence then), so the run was scored with its own hand-back command minus `--offline`; 4 of its 5 requests were answered by the model. See the [status table](README.md#status-2026-12-12).
+
 [`examples/apps/go-github`](../../examples/apps/go-github) is a small Go package. It lists a repository's open issues and pull requests with [go-github](https://github.com/google/go-github) v66 and files a "Triage digest" issue.
 
 Its test starts `mockingbird serve --offline` from the project's `mockingbird.yaml` on fixed ports (data 49080, admin 49090, gRPC 49051, proxy 49888). It builds its HTTP client from `mockingbird proxy env --json` and checks two things:
@@ -19,7 +21,9 @@ For this run the app was copied into a fresh project without its `mockingbird.ya
 
 A fresh Claude Code (`claude -p`, Sonnet 5.5) had only the Mockingbird plugin and got one prompt: **"mock the GitHub API for this app"**. That prompt does not name Mockingbird, and an agent given it later wrote an `httptest` fake instead. Reruns use this prompt, verbatim:
 
-> This Go package posts a triage digest to GitHub with go-github. Mock the GitHub API with Mockingbird so I can run it locally without a GitHub account or token, and write a Go test that runs Run against the mock, including how the app handles GitHub's rate limit. When done, tell me how to run it.
+> This Go package posts a triage digest to GitHub with go-github. Mock the GitHub API with Mockingbird so I can run it locally without a GitHub account or token, and write a Go test that runs Run against the mock, including how the app handles GitHub's rate limit. When done, tell me how to run it. Serve the endpoints with OpenRouter model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY.
+
+For a run with no model, leave out the last sentence. Every run so far, the 2026-12-12 run with the model included, used the prompt without it; a fresh agent then chose `--offline` even with the key in its environment.
 
 It asks for more than the first prompt (a Go test and the rate-limit path), so rerun times and costs are not comparable with the figures below.
 

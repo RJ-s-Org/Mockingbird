@@ -2,6 +2,29 @@
 
 Real open-source apps run against Mockingbird mocks of the third-party APIs they call, with no source edits. Each case study gives the stack, the APIs, the exact config, the commands and the numbers. The summary and what the trials found to fix are in [improvements](../improvements.md#field-trials-20-2026-10-28).
 
+## Status (2026-12-12)
+
+The last valid run of each app with the model on. Every run was on `main` at `2f3b8bbc`, with a fresh headless Claude Code given the app's prompt and only the plugin (for gh-cli and go-github, a prompt with no model sentence: those agents chose `--offline`, and each run was scored with the agent's own hand-back command minus `--offline`), and the endpoints served by OpenRouter `deepseek/deepseek-v4.1-flash-1017`. The OpenRouter account ran out of credit at about 04:43 UTC on 2026-12-12; after that every model call answered HTTP 402 and fell back to the faker, so nothing scored after that time counts.
+
+| App | With the model (2026-12-12, UTC) | Model off | Notes |
+| --- | --- | --- | --- |
+| [anymail-postmark](anymail-postmark.md) | 5/5 tests | 5/5 | |
+| [gh-cli](gh-cli.md) | **21/27** commands (04:31) | 27/27 | Two causes, both fixed since, neither rerun with the model: #646 (a GraphQL lookup by several arguments answers with the values it was asked for) and #650 (a created record's link is built under its parent) |
+| [github-readme-stats](github-readme-stats.md) | 14/14 cards (04:37) | 14/14 | |
+| [go-github](go-github.md) | 3/3 tests (04:29) | 4/4 | The model-on agent wrote 3 tests, the model-off agent 4 |
+| [healthchecks](healthchecks.md) | 10/10 | 10/10 | |
+| [mapbox-mcp](mapbox-mcp.md) | 12/12 checks (04:38) | 12/12 | |
+| [movies-tmdb](movies-tmdb.md) | 4/4 e2e tests | 4/4 | |
+| [nextjs-commerce](nextjs-commerce.md) | **3 of 4 flows**: home, search and collections, product pages | 4/4 | The cart flow has no valid pass with the model: a run that passed its 29 browser checks failed `verify` on a 402. Nothing has rerun it since #647 changed how a mutation's payload keeps held records |
+| [plaid-quickstart](plaid-quickstart.md) | 10/10 flows | 10/10 | |
+| [stripe-accept-a-payment](stripe-accept-a-payment.md) | 16/16 | 16/16 | |
+| [stripe-java](stripe-java.md) | 6/6 | 6/6 | |
+| [twilio-cli](twilio-cli.md) | 21/21 flows | 21/21 | Every answer came from state or examples: no model calls were needed |
+| [fastapi-stripe](stripe-example-apps-offline.md) (example app) | 3/3 tests | 3/3 | |
+| [node-shopify-stripe](stripe-example-apps-offline.md) (example app) | 2/2 tests | 2/2 | |
+
+Times are shown where the scoring time is on record. Every run listed was scored before 04:43 UTC except twilio-cli's (about 04:46), which made no model calls, so the outage could not reach it. A trial agent given a prompt that names no model chooses `--offline`, even with the key in its environment. So the prompt in each trial doc now names the serving model (OpenRouter `deepseek/deepseek-v4.1-flash-1017`) and says the key is in `OPENROUTER_API_KEY`, mostly in the words "Serve the endpoints with OpenRouter model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY."
+
 ## How a trial runs
 
 1. Clone the app and get it building.
@@ -42,5 +65,5 @@ Apps the fixes were not tuned on, each mocked by a Claude Code agent from one pr
 
 - [github-readme-stats](github-readme-stats.md): GitHub GraphQL and REST.
 - [Mapbox MCP server](mapbox-mcp.md): maps (search, geocoding, routing, isochrones). Hollow answers fixed in #480 and #476; the plugin's MCP reaching another project's server is open.
-- [go-github digest](go-github.md) (2026-11-12, the repo's own example app, offline, no model): GitHub REST from Go. Both subtests pass once the example's rate-limit check accepts go-github's `RateLimitError`.
-- [Stripe example apps, no model](stripe-example-apps-offline.md) (2026-11-12, the repo's FastAPI and Node example apps, offline): a fresh agent built each mock from one prompt; the app tests pass 3/3 and 2/2 through `verify --run --serve`.
+- [go-github digest](go-github.md) (2026-11-12 run: the repo's own example app, offline, no model): GitHub REST from Go. Both subtests pass once the example's rate-limit check accepts go-github's `RateLimitError`.
+- [Stripe example apps, no model](stripe-example-apps-offline.md) (2026-11-12 run: the repo's FastAPI and Node example apps, offline): a fresh agent built each mock from one prompt; the app tests pass 3/3 and 2/2 through `verify --run --serve`.
