@@ -542,26 +542,48 @@ fn a_mock_imported_through_the_api_counts() {
             .output()
             .unwrap()
     };
-    let admin = on_free_ports(|| {
-        let admin = free_port();
+    // Every port is bound by the start, the proxy too (`--proxy`), so a port another
+    // test took in the meantime fails the start, which is retried; `run` then reuses
+    // this server and its proxy and binds nothing. Its log confirms the server
+    // answering on the reported admin URL is this one.
+    let admin_url = on_free_ports(|| {
         std::fs::write(
             dir.path().join("mockingbird.yaml"),
             format!(
-                "storage:\n  url: \"sqlite::memory:\"\nserver:\n  port: {}\n  admin_port: {admin}\n  grpc_port: {}\nproxy:\n  port: {}\n",
+                "storage:\n  url: \"sqlite::memory:\"\nserver:\n  port: {}\n  admin_port: {}\n  grpc_port: {}\nproxy:\n  port: {}\n",
+                free_port(),
                 free_port(),
                 free_port(),
                 free_port()
             ),
         )
         .unwrap();
-        let out = mb(&["server", "start", "--offline", "-c", "mockingbird.yaml"]);
+        let out = mb(&[
+            "server",
+            "start",
+            "--offline",
+            "--proxy",
+            "-c",
+            "mockingbird.yaml",
+        ]);
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        if port_was_busy(&stderr) || !out.status.success() {
+        if !out.status.success() {
             return Err(stderr);
         }
-        Ok(admin)
+        let info: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        let Some((admin_url, port)) = info["admin"].as_str().and_then(|url| {
+            let port: u16 = url.rsplit(':').next()?.parse().ok()?;
+            Some((url.to_owned(), port))
+        }) else {
+            mb(&["server", "stop"]);
+            panic!("server start named no admin URL: {info}");
+        };
+        if let Err(not_ours) = logged_admin(&state.join("server.log"), port) {
+            mb(&["server", "stop"]);
+            return Err(not_ours);
+        }
+        Ok(admin_url)
     });
-    let admin_url = format!("http://127.0.0.1:{admin}");
     let fixture = fixture("openapi/orders-3.0.yaml");
     let out = mb(&[
         "import",
