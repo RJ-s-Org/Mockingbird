@@ -3894,9 +3894,75 @@ fn reflected(
     response.body = Some(if response.new_record {
         body
     } else {
-        force_identity(validator, op, call, target, body)
+        let body = force_identity(validator, op, call, target, body);
+        // A held record found by its key keeps its own values.
+        match target {
+            Some(_) => body,
+            None => force_lookups(validator, op, call, body),
+        }
     });
     response
+}
+
+/// `body`, a GraphQL query's answer of one record the session does not hold, with each
+/// other argument the query looked it up by in the record's member of its name
+/// (`repository(owner: "acme", name: "sprocket")` → `name: "sprocket"`), as the API
+/// answers the record it found:
+/// a model may draw another value (the persona's other repository), and the record
+/// would be stored, and found again, under that. [`force_identity`] sets the one
+/// argument a lookup by one value names; this sets the rest. Only a string or number
+/// argument goes in, into a member the record's schema declares that holds a string
+/// or a number, and only where the record still validates as well as before (an
+/// `owner` object, or an enum, keeps its own value).
+fn force_lookups(
+    validator: &SchemaValidator,
+    op: &Operation,
+    call: &OperationCall,
+    body: Value,
+) -> Value {
+    if op.kind != OperationKind::Query || op.protocol != mb_mcm::Protocol::Graphql {
+        return body;
+    }
+    let (Some(identity), Some(Value::Object(args))) = (&op.identity, call.body.as_ref()) else {
+        return body;
+    };
+    let Some(declared) = validator.declared_properties_at(identity.record.as_ref()) else {
+        return body;
+    };
+    let mut out = body;
+    for (name, given) in args {
+        if identity.input_field.as_deref() == Some(name.as_str())
+            || !consistency::declares_member(&declared, name)
+        {
+            continue;
+        }
+        let Some(held) = identity.record_in(&out).and_then(|r| r.get(name)) else {
+            continue;
+        };
+        let forced = match (held, given) {
+            (Value::String(_), Value::String(_)) | (Value::Number(_), Value::Number(_)) => {
+                given.clone()
+            }
+            (Value::String(_), Value::Number(n)) => Value::String(n.to_string()),
+            _ => continue,
+        };
+        if *held == forced {
+            continue;
+        }
+        let mut candidate = out.clone();
+        if let Some(Value::Object(record)) = identity.record_in_mut(&mut candidate) {
+            record.insert(name.clone(), forced);
+        }
+        let before = validator.violations(&out);
+        if validator
+            .violations(&candidate)
+            .iter()
+            .all(|v| before.contains(v))
+        {
+            out = candidate;
+        }
+    }
+    out
 }
 
 /// `response` without the members a `PATCH` removed ([`merge_patch::removals`]), on a
