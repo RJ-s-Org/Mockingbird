@@ -781,3 +781,72 @@ async fn an_untyped_held_reference_keeps_the_record_of_its_field_s_type() {
         "{read}"
     );
 }
+
+const ACTORS: &str = r"
+type Query { issue(id: ID!): Issue }
+interface Actor { id: ID! login: String! }
+type User implements Actor { id: ID! login: String! name: String }
+type Bot implements Actor { id: ID! login: String! }
+type Repository { id: ID! name: String! }
+type Issue { id: ID! title: String! author: Actor repository: Repository }
+input UpdateIssueInput { id: ID! title: String }
+type UpdateIssuePayload { issue: Issue }
+type Mutation { updateIssue(input: UpdateIssueInput!): UpdateIssuePayload }
+";
+
+#[tokio::test]
+async fn an_untyped_held_reference_under_an_interface_takes_its_one_member_mention() {
+    // The seeded issue's author (an `Actor`) and repository carry no `__typename`
+    // and share the id "1"; the update keeps them, and the stored issue embeds the
+    // held user as its author and the held repository as its repository.
+    let state = Arc::new(MemoryStore::new(Duration::from_secs(3600)));
+    let key = mb_state::SessionKey {
+        workspace: "default".into(),
+        mock: "gh".into(),
+        session: "s1".into(),
+    };
+    let user = json!({"__typename": "User", "id": "1", "login": "octocat", "name": "The Octocat"});
+    let repo = json!({"__typename": "Repository", "id": "1", "name": "hello"});
+    let issue = json!({"id": "7", "title": "Old",
+        "author": {"id": "1", "login": "octocat"}, "repository": {"id": "1", "name": "hello"}});
+    let record = |t: &str, id: &str, data: &Value| mb_state::StoredResource {
+        resource_type: t.into(),
+        id: id.into(),
+        data: data.clone(),
+    };
+    mb_state::StateStore::seed(
+        state.as_ref(),
+        &key,
+        vec![
+            record("user", "1", &user),
+            record("repository", "1", &repo),
+            record("issue", "7", &issue),
+        ],
+    )
+    .await
+    .unwrap();
+    let base = serve_on(
+        ACTORS,
+        vec![json!({"__typename": "UpdateIssuePayload",
+            "issue": {"__typename": "Issue", "id": "7", "title": "New",
+            "author": {"__typename": "User", "id": "1", "login": "octocat"},
+            "repository": {"__typename": "Repository", "id": "1", "name": "hello"}}})],
+        state.clone(),
+    )
+    .await;
+    gql(
+        &base,
+        r#"mutation { updateIssue(input: {id: "7", title: "New"}) { issue { id title
+            author { __typename id login } repository { id name } } } }"#,
+    )
+    .await;
+    let held = mb_state::StateStore::export(state.as_ref(), &key)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.resource_type == "issue" && r.id == "7")
+        .unwrap();
+    assert_eq!(held.data["title"], "New", "{}", held.data);
+    assert_eq!(held.data["author"], user, "{}", held.data);
+    assert_eq!(held.data["repository"], repo, "{}", held.data);
+}
