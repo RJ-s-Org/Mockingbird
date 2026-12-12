@@ -79,6 +79,7 @@ mod graphql_plain_lists;
 mod graphql_references;
 mod graphql_relay_edges;
 mod graphql_relay_inputs;
+mod graphql_update_computed;
 mod graphql_ws;
 mod grpc;
 mod header_identity;
