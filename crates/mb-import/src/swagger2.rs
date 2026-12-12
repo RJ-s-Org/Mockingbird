@@ -9,7 +9,7 @@ use crate::openapi3::{
     info_description, invalid, is_event_stream, is_json_media, keep_example_links, non_json_schema,
     response_description, slug, stream_item_schema, stream_kind, success_responses,
 };
-use crate::schema::{MAX_MEDIA_EXAMPLES, cut_lists, normalize_schema};
+use crate::schema::{MAX_MEDIA_EXAMPLES, kept_example, normalize_schema};
 use crate::security::compile_security;
 use crate::{Ctx, ImportError};
 use mb_mcm::{
@@ -229,7 +229,9 @@ fn compile_outputs(doc: &Value, op: &Value, at: &str) -> Result<Vec<OutputVarian
                 .flatten()
                 .filter(|(m, _)| is_json_media(m))
             {
-                let example = cut_lists(example);
+                let Some(example) = kept_example(example) else {
+                    continue;
+                };
                 if examples.len() < MAX_MEDIA_EXAMPLES && !examples.contains(&example) {
                     examples.push(example);
                 }

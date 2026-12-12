@@ -1,7 +1,7 @@
 //! A JSON response's media-type example (`content.<json>.example`, its `examples`
 //! entries, a Swagger 2 response's `examples`) is kept on its output variant, once,
-//! with each list cut to its first item: what an offline answer reads of it is its
-//! members' values, not its length.
+//! with each list cut to its first three items: what an offline answer reads of it is
+//! its members' values, not its length.
 #![cfg(test)]
 
 use mb_import::compile;
@@ -43,7 +43,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Trip"}
-              example: {code: Ok, legs: [{mode: walk}, {mode: bus}, {mode: ferry}]}
+              example: {code: Ok, legs: [{mode: walk}, {mode: bus}, {mode: ferry}, {mode: rail}]}
         "422":
           description: Bad
           content:
@@ -62,12 +62,26 @@ paths:
 "##;
 
 #[test]
-fn a_media_type_example_is_kept_with_its_lists_cut_to_one_item() {
+fn a_media_type_example_is_kept_with_its_lists_cut_to_three_items() {
     let bundle = compile(OAS3.as_bytes()).unwrap();
     assert_eq!(
         examples(&bundle, "trip", 200),
-        vec![json!({"code": "Ok", "legs": [{"mode": "walk"}]})]
+        vec![json!({"code": "Ok", "legs": [{"mode": "walk"}, {"mode": "bus"}, {"mode": "ferry"}]})]
     );
+}
+
+#[test]
+fn a_null_or_oversized_example_is_not_kept() {
+    let long = "x".repeat(20 * 1024);
+    for example in ["null".to_owned(), format!("{{code: Ok, note: {long}}}")] {
+        let src = OAS3.replace(
+            "example: {code: Ok, legs: [{mode: walk}, {mode: bus}, {mode: ferry}, {mode: rail}]}",
+            &format!("example: {example}"),
+        );
+        assert_ne!(src, OAS3);
+        let bundle = compile(src.as_bytes()).unwrap();
+        assert!(examples(&bundle, "trip", 200).is_empty());
+    }
 }
 
 #[test]

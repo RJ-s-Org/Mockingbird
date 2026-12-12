@@ -3,7 +3,7 @@
 use crate::heuristics::{
     apply_action_routes, infer_identity, infer_kind, infer_resource_type, resource_hint,
 };
-use crate::schema::{MAX_MEDIA_EXAMPLES, collect_refs, cut_lists, defs_name, normalize_schema};
+use crate::schema::{MAX_MEDIA_EXAMPLES, collect_refs, defs_name, kept_example, normalize_schema};
 use crate::security::compile_security;
 use crate::{Ctx, ImportError};
 use mb_mcm::{
@@ -513,8 +513,8 @@ fn json_media(content: &Map<String, Value>) -> Option<(&String, &Value)> {
 /// The body examples a JSON media type object gives, for
 /// [`OutputVariant::examples`]: its `example`, then its `examples` entries' values (in
 /// name order, `$ref`s to `#/components/examples` followed), at most
-/// [`MAX_MEDIA_EXAMPLES`] distinct ones, each [`cut_lists`]. An entry that does not
-/// resolve, or gives only an `externalValue`, is left out.
+/// [`MAX_MEDIA_EXAMPLES`] distinct ones, each as [`kept_example`] keeps it. An entry
+/// that does not resolve, gives only an `externalValue`, or is not kept, is left out.
 fn media_examples(doc: &Value, media: &Value) -> Vec<Value> {
     let named = media
         .get("examples")
@@ -527,7 +527,9 @@ fn media_examples(doc: &Value, media: &Value) -> Vec<Value> {
         });
     let mut out: Vec<Value> = Vec::new();
     for example in media.get("example").into_iter().chain(named) {
-        let example = cut_lists(example);
+        let Some(example) = kept_example(example) else {
+            continue;
+        };
         if out.len() < MAX_MEDIA_EXAMPLES && !out.contains(&example) {
             out.push(example);
         }

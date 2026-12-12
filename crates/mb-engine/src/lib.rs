@@ -2631,7 +2631,7 @@ impl Engine {
         answer: &mut AnswerDraws<'_>,
     ) -> GeneratedResponse {
         // The response's media-type examples shape the draw as the schema's own do
-        // (an id in the shape one shows, see `faker`).
+        // (an object body's id in the shape one shows, see `faker`).
         let with_examples = (!variant.examples.is_empty())
             .then(|| serde_json::json!({"allOf": [schema, {"examples": variant.examples}]}));
         let schema = with_examples.as_ref().unwrap_or(schema);

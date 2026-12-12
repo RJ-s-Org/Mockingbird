@@ -3782,6 +3782,9 @@ components:
     assert_ne!(bare, contract);
     let without = compile(bare.as_bytes()).unwrap();
     assert!(without.example_links.is_empty());
+    // The examples are kept on the variant, apart from the schema.
+    let get_merge = bundle.operation("getMerge").unwrap();
+    assert_eq!(get_merge.outputs[0].examples[0]["number"], json!(12));
     let mut operations = bundle.operations.clone();
     for variant in operations.iter_mut().flat_map(|op| op.outputs.iter_mut()) {
         variant.examples.clear();

@@ -656,10 +656,11 @@ pub struct OutputVariant {
     pub description: Option<String>,
     /// The body examples a JSON response's media type gives (OpenAPI 3
     /// `content.<json>.example` or its `examples` entries' values, Swagger 2
-    /// `examples.<json>`), in the order given, each list in them cut to its first item.
-    /// Kept apart from `schema`, so a prompt does not carry them: the faker reads them
-    /// (an enum member's success value, an id's shape). A schema's own examples stay
-    /// in the schema.
+    /// `examples.<json>`), the named ones in name order, at most four, each list in
+    /// them cut to its first three items, none `null` or over 16 KiB as JSON. Kept apart
+    /// from `schema`, so a prompt does not carry them: the faker reads them (an enum
+    /// member's success value, and an id's shape in an object body). A schema's own
+    /// examples stay in the schema.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<Value>,
 }

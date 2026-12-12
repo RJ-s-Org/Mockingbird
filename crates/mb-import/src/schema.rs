@@ -280,12 +280,33 @@ pub(crate) fn defs_name(r: &str) -> Option<&str> {
 /// The most body examples a response keeps ([`mb_mcm::OutputVariant::examples`]).
 pub(crate) const MAX_MEDIA_EXAMPLES: usize = 4;
 
-/// `example` with every list in it cut to its first item: what an offline answer
-/// reads of a body example is its members' values and shapes, and a list of thirty
-/// repositories gives those in its first.
-pub(crate) fn cut_lists(example: &Value) -> Value {
+/// The items a list in a kept body example keeps ([`cut_lists`]).
+const MAX_EXAMPLE_ITEMS: usize = 3;
+
+/// The longest a kept body example is, as JSON text, after [`cut_lists`]; a longer
+/// one is not kept.
+const MAX_EXAMPLE_BYTES: usize = 16 * 1024;
+
+/// `example` as a response keeps it: every list in it cut to its first
+/// [`MAX_EXAMPLE_ITEMS`] items (what an offline answer reads of a body example is its
+/// members' values and shapes, which a few items show: an issue list's `open` and
+/// `closed`); `None` for a `null` example or one still longer than
+/// [`MAX_EXAMPLE_BYTES`].
+pub(crate) fn kept_example(example: &Value) -> Option<Value> {
+    let cut = cut_lists(example);
+    let size = serde_json::to_string(&cut).map_or(usize::MAX, |t| t.len());
+    (!cut.is_null() && size <= MAX_EXAMPLE_BYTES).then_some(cut)
+}
+
+fn cut_lists(example: &Value) -> Value {
     match example {
-        Value::Array(items) => Value::Array(items.first().map(cut_lists).into_iter().collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .take(MAX_EXAMPLE_ITEMS)
+                .map(cut_lists)
+                .collect(),
+        ),
         Value::Object(members) => Value::Object(
             members
                 .iter()
