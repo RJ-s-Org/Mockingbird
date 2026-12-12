@@ -468,7 +468,12 @@ async fn budget_shared_through_store() {
     b.flush().await;
     a.flush().await;
     assert_eq!(a.used(), 1100);
+    // The first refused call of the day logs the exhausted budget; it is not logged again.
+    assert!(!a.warned_today());
     assert!(a.exhausted());
+    assert!(a.warned_today());
+    assert!(a.exhausted());
+    assert!(!b.warned_today(), "is_exhausted (for /readyz) logs nothing");
     let today = chrono::Utc::now().date_naive();
     assert_eq!(two.token_usage(mock.id, today).await.unwrap(), 1100);
 }

@@ -614,3 +614,92 @@ fn a_mock_imported_through_the_api_counts() {
     );
     assert!(marker.exists(), "the command ran");
 }
+
+/// An OpenAI-compatible provider on a free port that answers every call `402` (out of
+/// credit), as a key past its spend limit does. Returns its base URL.
+fn out_of_credit_provider() -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut length = 0usize;
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+                line.clear();
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            let reply = r#"{"error":{"message":"Insufficient credits","code":402}}"#;
+            let _ = write!(
+                reader.get_mut(),
+                "HTTP/1.1 402 Payment Required\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    url
+}
+
+/// A spend limit hit while the command runs (here the provider's: the key is out of
+/// credit) has the faker answer in place of the model, and the answers still pass:
+/// `run` says so once, after the command, with how many calls fell back.
+#[test]
+fn run_reports_calls_the_faker_answered_once_a_spend_limit_is_hit() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = out_of_credit_provider();
+    let (out, _) = on_free_ports(|| {
+        let admin = write_config(dir.path());
+        let config = dir.path().join("mockingbird.yaml");
+        let text = std::fs::read_to_string(&config).unwrap().replace(
+            "mocks:\n  orders:\n",
+            &format!(
+                "llm:\n  profiles:\n    main:\n      base_url: {provider}\n      model: m\n      api_key: env:MB_TEST_SPEND_KEY\nmocks:\n  orders:\n    llm_profile: main\n"
+            ),
+        );
+        std::fs::write(&config, text).unwrap();
+        let out = assert_cmd::Command::cargo_bin("mockingbird")
+            .unwrap()
+            .current_dir(dir.path())
+            .env("MB_CA_DIR", dir.path().join("ca"))
+            .env("MB_TEST_SPEND_KEY", "k")
+            .env_remove("HTTPS_PROXY")
+            .env_remove("HTTP_PROXY")
+            .env_remove("https_proxy")
+            .env_remove("http_proxy")
+            .args(["run", "--state-dir"])
+            .arg(dir.path().join("state"))
+            .args([
+                "--",
+                "sh",
+                "-c",
+                "curl -sSf -o /dev/null https://api.orders.test/orders && curl -sSf -o /dev/null https://api.orders.test/orders/1",
+            ])
+            .timeout(std::time::Duration::from_secs(90))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if port_was_busy(&stderr) {
+            return Err(stderr.into_owned());
+        }
+        logged_admin(&dir.path().join("state/server.log"), admin).map(|()| (out, admin))
+    });
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "the faker's answers pass: {stderr}"
+    );
+    let warning = "mockingbird: warning: llm profile default/main: unusable for this run (HTTP 402";
+    assert_eq!(stderr.matches(warning).count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("calls fell back to the faker without calling it"),
+        "{stderr}"
+    );
+}
