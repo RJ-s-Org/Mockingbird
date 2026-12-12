@@ -76,6 +76,7 @@ mod salvage;
 pub mod scenario;
 pub mod seed;
 pub mod stream;
+mod success_values;
 pub mod validate;
 
 pub use extract::extract_json;
@@ -712,6 +713,10 @@ pub struct Engine {
     /// it reaches, and its cost table), keyed and bounded like
     /// `schema_validators`.
     fake_setups: DashMap<(String, String), Arc<FakeSetup>>,
+    /// The enum values a success answer of each operation prefers and avoids (see
+    /// [`success_values`]), keyed by `<source digest>/<operation id>`; never for a
+    /// bundle without a digest.
+    success_values: DashMap<String, Arc<success_values::SuccessValues>>,
     /// The formats the persona declares, kept on every generated body.
     persona_formats: persona::PersonaFormats,
     guards: EngineGuards,
@@ -815,6 +820,7 @@ impl Engine {
             member_names: DashMap::new(),
             schema_validators: DashMap::new(),
             fake_setups: DashMap::new(),
+            success_values: DashMap::new(),
             guards: EngineGuards::default(),
             error_bodies: DashMap::new(),
         }
@@ -1117,7 +1123,7 @@ impl Engine {
                     schema,
                     Some(&validator),
                     &mut AnswerDraws {
-                        hints: FakerHints::from_call(op, call),
+                        hints: self.answer_hints(bundle, op, status, call),
                         draws: &mut draws,
                     },
                 );
@@ -1204,7 +1210,7 @@ impl Engine {
                         prompt_schema
                     },
                 };
-                let hints = FakerHints::from_call(op, call);
+                let hints = self.answer_hints(bundle, op, status, call);
                 let fill = shaped.as_deref().map(|shaped| Fill {
                     shaped,
                     hints: &hints,
@@ -1274,7 +1280,7 @@ impl Engine {
                             schema,
                             Some(&validator),
                             &mut AnswerDraws {
-                                hints: FakerHints::from_call(op, call),
+                                hints: self.answer_hints(bundle, op, status, call),
                                 draws: &mut draws,
                             },
                         );
@@ -1502,7 +1508,7 @@ impl Engine {
                     schema,
                     Some(&validator),
                     &mut AnswerDraws {
-                        hints: FakerHints::from_call(op, call),
+                        hints: self.answer_hints(bundle, op, status, call),
                         draws: &mut draws,
                     },
                 );
@@ -1523,7 +1529,7 @@ impl Engine {
                     schema,
                     None,
                     &mut AnswerDraws {
-                        hints: FakerHints::from_call(op, call),
+                        hints: self.answer_hints(bundle, op, status, call),
                         draws: &mut draws,
                     },
                 )
@@ -2684,7 +2690,7 @@ impl Engine {
                     schema,
                     validator.as_deref(),
                     &mut AnswerDraws {
-                        hints: FakerHints::from_call(op, call),
+                        hints: self.answer_hints(bundle, op, status, call),
                         draws: &mut draws,
                     },
                 );
@@ -2927,6 +2933,36 @@ impl Engine {
         }
         self.schema_validators.insert(key, Arc::clone(&v));
         Ok(v)
+    }
+
+    /// The faker's hints for an answer of `op` with `status` to `call`: the call's
+    /// echoes and, for a 2xx, the enum values the contract shows for a success or ties
+    /// to errors (see [`success_values`]).
+    fn answer_hints(
+        &self,
+        bundle: &Bundle,
+        op: &Operation,
+        status: u16,
+        call: &OperationCall,
+    ) -> FakerHints {
+        let mut hints = FakerHints::from_call(op, call);
+        if !(200..300).contains(&status) {
+            return hints;
+        }
+        let values = if bundle.source_digest.is_empty() {
+            Arc::new(success_values::SuccessValues::of(bundle, op))
+        } else {
+            let key = format!("{}/{}", bundle.source_digest, op.id);
+            Arc::clone(
+                &self
+                    .success_values
+                    .entry(key)
+                    .or_insert_with(|| Arc::new(success_values::SuccessValues::of(bundle, op))),
+            )
+        };
+        hints.prefer = values.prefer.clone();
+        hints.avoid = values.avoid.clone();
+        hints
     }
 
     /// The faker's setup of `schema`, cached like

@@ -82,6 +82,15 @@ pub struct FakerHints {
     /// the client reads. Elsewhere a nullable object stays `null` on some draws, as a
     /// REST body's `last_payment_error` or `parent` repository is.
     pub objects: bool,
+    /// Member name to the values (an array) the answer's own examples give that
+    /// member: an enum member of that name draws one of them while one is among its
+    /// values. Set for a success answer, from its operation's 2xx examples.
+    pub prefer: Map<String, Value>,
+    /// Member name to the values (an array) the contract ties to errors for that
+    /// member: an enum member of that name draws another of its values while one is
+    /// left. Set for a success answer, from the non-2xx responses' schemas and
+    /// examples.
+    pub avoid: Map<String, Value>,
 }
 
 impl FakerHints {
@@ -107,6 +116,8 @@ impl FakerHints {
         Self {
             echoes,
             objects: op.protocol == mb_mcm::Protocol::Graphql,
+            prefer: Map::new(),
+            avoid: Map::new(),
         }
     }
 }
@@ -321,7 +332,7 @@ impl Faker {
                 .filter(|o| types.is_empty() || types.iter().any(|t| has_type(o, t)))
                 .collect();
             if !typed.is_empty() {
-                return typed[rng.random_range(0..typed.len())].clone();
+                return self.enum_value(field, &typed, rng);
             }
             return options[rng.random_range(0..options.len())].clone();
         }
@@ -556,6 +567,37 @@ impl Faker {
             out.push(candidate);
         }
         Value::Array(out)
+    }
+}
+
+impl Faker {
+    /// A value of the enum `options` of member `field`: one the hints' `prefer`
+    /// gives that member, else one their `avoid` does not, else any.
+    fn enum_value<R: Rng>(&self, field: Option<&str>, options: &[&Value], rng: &mut R) -> Value {
+        let listed = |hints: &Map<String, Value>| {
+            field
+                .and_then(|f| hints.get(f))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let preferred = listed(&self.hints.prefer);
+        let shown: Vec<&Value> = options
+            .iter()
+            .copied()
+            .filter(|o| preferred.contains(o))
+            .collect();
+        if !shown.is_empty() {
+            return shown[rng.random_range(0..shown.len())].clone();
+        }
+        let avoided = listed(&self.hints.avoid);
+        let kept: Vec<&Value> = options
+            .iter()
+            .copied()
+            .filter(|o| !avoided.contains(o))
+            .collect();
+        let pool = if kept.is_empty() { options } else { &kept };
+        pool[rng.random_range(0..pool.len())].clone()
     }
 }
 

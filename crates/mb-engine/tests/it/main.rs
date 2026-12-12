@@ -27,4 +27,5 @@ mod scenario;
 mod seed;
 mod state_refusals;
 mod stream;
+mod success_enum;
 mod support;
