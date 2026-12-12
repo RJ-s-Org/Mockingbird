@@ -223,6 +223,7 @@ impl TypeLinks {
                 .find_map(|e| e.members.get(name))
                 .map(String::as_str)
         };
+        let mut drawn: Vec<(String, String)> = Vec::new();
         for schema in schemas {
             let (parts, _) = schema_parts(bundle, Some(schema));
             let whole_example = parts.iter().find_map(|p| {
@@ -266,9 +267,29 @@ impl TypeLinks {
                     })
                     .or_else(|| whole_example.and_then(|e| e.get(name)))
                     .map_or_else(|| responded(name), Value::as_str);
-                if let Some(example) = example.and_then(|e| links.example(e, &api)) {
-                    links.examples.insert(name.clone(), example);
+                match example {
+                    Some(example) => {
+                        if let Some(example) = links.example(example, &api) {
+                            links.examples.insert(name.clone(), example);
+                        }
+                    }
+                    None => drawn.extend(
+                        member_parts
+                            .iter()
+                            .find_map(|p| p.get("pattern")?.as_str())
+                            .and_then(pattern_example)
+                            .map(|url| (name.clone(), url)),
+                    ),
                 }
+            }
+        }
+        // A link with no example in any of the schemas: the URL its anchored `pattern`
+        // spells.
+        for (name, url) in drawn {
+            if !links.examples.contains_key(&name)
+                && let Some(example) = links.example(&url, &api)
+            {
+                links.examples.insert(name, example);
             }
         }
         links.lookup = lookup_arguments(bundle, t);
@@ -499,6 +520,81 @@ impl Twin {
             own: links.own.clone(),
         })
     }
+}
+
+/// The URL anchored regular expression `pattern` matches, drawn from it: its literals
+/// as they are and the least each class and quantifier asks (`[0-9]{1,4}` → `1`,
+/// `[a-z][a-z0-9-]{2,15}` → `aaa`), for a link member a contract shows by a pattern
+/// alone (`^https://github\.com/[a-z]+/[a-z]+/pull/[0-9]+$`). `None` unless it is
+/// anchored at both ends and spells an `http`/`https` URL, or when it holds a group, an
+/// alternative or an optional part (`?`, `*`, `{0,n}`), which leave the URL's shape
+/// open.
+fn pattern_example(pattern: &str) -> Option<String> {
+    let body = pattern.strip_prefix('^')?.strip_suffix('$')?;
+    let mut out = String::new();
+    // The last unit, which a quantifier repeats.
+    let mut last = String::new();
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        let unit = match c {
+            '\\' => match chars.next()? {
+                'd' => "1".to_owned(),
+                'w' => "a".to_owned(),
+                e if e.is_ascii_alphanumeric() => return None,
+                e => e.to_string(),
+            },
+            '[' => {
+                let mut class = Vec::new();
+                loop {
+                    match chars.next()? {
+                        ']' => break,
+                        '\\' => class.push(match chars.next()? {
+                            'd' => '1',
+                            'w' => 'a',
+                            e if e.is_ascii_alphanumeric() => return None,
+                            e => e,
+                        }),
+                        c => class.push(c),
+                    }
+                }
+                if class.first() == Some(&'^') {
+                    return None;
+                }
+                let first = *class.first()?;
+                // A digit class (`[0-9]`) draws `1`, a number with no leading zero.
+                let digits = class.len() >= 3 && class[1] == '-' && first == '0' && class[2] >= '1';
+                (if digits { '1' } else { first }).to_string()
+            }
+            // Any character: a lone one is a host's unescaped dot, kept; a repeated one
+            // (`.+`, `.{3}`) a run of anything.
+            '.' if matches!(chars.peek(), Some('+' | '{')) => "a".to_owned(),
+            '.' => ".".to_owned(),
+            '+' => continue,
+            '{' => {
+                let mut bounds = String::new();
+                loop {
+                    match chars.next()? {
+                        '}' => break,
+                        c => bounds.push(c),
+                    }
+                }
+                let least: usize = bounds.split(',').next()?.trim().parse().ok()?;
+                // None at all is an optional part, open like `?`.
+                if least == 0 {
+                    return None;
+                }
+                for _ in 1..least {
+                    out.push_str(&last);
+                }
+                continue;
+            }
+            '(' | ')' | '|' | '?' | '*' | '^' | '$' => return None,
+            c => c.to_string(),
+        };
+        out.push_str(&unit);
+        last = unit;
+    }
+    (out.starts_with("https://") || out.starts_with("http://")).then_some(out)
 }
 
 /// `html_url`, `htmlUrl` → `htmlurl`: a member's name as REST and GraphQL both spell it.
@@ -1839,6 +1935,45 @@ fn resolved<'a>(defs: &'a Map<String, Value>, schema: &'a Value) -> (Option<&'a 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_shown_by_a_pattern_alone_is_drawn_from_it() {
+        let drawn = |p: &str| pattern_example(p);
+        assert_eq!(
+            drawn(
+                r"^https://github\.com/[a-z][a-z0-9-]{2,15}/[a-z][a-z0-9-]{2,20}/pull/[0-9]{1,4}$"
+            )
+            .as_deref(),
+            Some("https://github.com/aaa/aaa/pull/1")
+        );
+        assert_eq!(
+            drawn(r"^https://api\.tracker\.test/projects/\w+/\d+$").as_deref(),
+            Some("https://api.tracker.test/projects/a/1")
+        );
+        // An unescaped dot is drawn as a dot, a class escape as what it stands for, a
+        // repeated escape as often as it is asked.
+        assert_eq!(
+            drawn(r"^https://github.com/[\w-]+/r[0-9a-f]{3}/pull/[\d]{1,4}/\d{3}$").as_deref(),
+            Some("https://github.com/a/r111/pull/1/111")
+        );
+        assert_eq!(
+            drawn(r"^https://.+\.x\.test/a/.{2}$").as_deref(),
+            Some("https://a.x.test/a/aa")
+        );
+        // Unanchored, open-shaped or no URL: nothing is drawn.
+        for open in [
+            r"https://github\.com/[a-z]+$",
+            r"^https://github\.com/[a-z]+",
+            r"^https://(github|gitlab)\.com/[a-z]+$",
+            r"^https://github\.com/[a-z]+/?$",
+            r"^git@github\.com:[a-z]+\.git$",
+            r"^https://github\.com/[^/]+$",
+            r"^https://github\.com/[a-z]+/{0,1}$",
+            r"^https://github\.com/[\s]+$",
+        ] {
+            assert_eq!(drawn(open), None, "{open}");
+        }
+    }
 
     fn template(path: &str) -> Vec<String> {
         path.split('/')
