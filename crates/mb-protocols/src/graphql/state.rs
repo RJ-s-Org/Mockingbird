@@ -237,42 +237,91 @@ pub(crate) fn keep_held(
 /// a list's item, a connection's `nodes`) that is one of `mentions` (held records the
 /// answer only mentions, as [`keep_held`] kept them) to that record, so a record the
 /// answer writes holds the held author, or a cart's held line, not the model's
-/// restatement of it.
-pub(crate) fn embed_mentions(objects: &mut [StoredResource], mentions: &[StoredResource]) {
+/// restatement of it. An object is one of them when it has its id and the type its
+/// field declares (an interface's or union's by its `__typename`): with ids shared
+/// across types (a user and a repository both `1`), a held reference with no
+/// `__typename` stays the record it was.
+pub(crate) fn embed_mentions(
+    bundle: &Bundle,
+    objects: &mut [StoredResource],
+    mentions: &[StoredResource],
+) {
     if mentions.is_empty() {
         return;
     }
     for object in objects {
+        let Some(props) = props_of(bundle, &object.resource_type) else {
+            continue;
+        };
         if let Value::Object(data) = &mut object.data {
-            for member in data.values_mut() {
-                embed(member, mentions, 0);
-            }
+            embed_members(bundle, props, data, mentions, 0);
         }
     }
 }
 
-/// [`embed_mentions`] within `value`.
-fn embed(value: &mut Value, mentions: &[StoredResource], depth: usize) {
+/// The declared members of the type stored as `resource_type` (lowercased).
+fn props_of<'a>(bundle: &'a Bundle, resource_type: &str) -> Option<&'a Map<String, Value>> {
+    bundle
+        .defs
+        .iter()
+        .find(|(name, _)| name.to_lowercase() == resource_type)
+        .and_then(|(_, def)| def.get("properties"))
+        .and_then(Value::as_object)
+}
+
+/// [`embed_mentions`] within the members of `data`, an object whose type declares
+/// `props`; a member it doesn't declare is left as it is.
+fn embed_members(
+    bundle: &Bundle,
+    props: &Map<String, Value>,
+    data: &mut Map<String, Value>,
+    mentions: &[StoredResource],
+    depth: usize,
+) {
+    for (name, member) in data.iter_mut() {
+        if let Some(schema) = props.get(name) {
+            embed(bundle, schema, member, mentions, depth);
+        }
+    }
+}
+
+/// [`embed_mentions`] within `value`, answered for `schema`.
+fn embed(
+    bundle: &Bundle,
+    schema: &Value,
+    value: &mut Value,
+    mentions: &[StoredResource],
+    depth: usize,
+) {
     if depth > MAX_DEPTH {
         return;
     }
     match value {
-        Value::Object(inner) => {
-            let id = inner.get("id").and_then(Value::as_str);
-            let typename = inner.get("__typename").and_then(Value::as_str);
-            let held = id.and_then(|id| {
-                mentions.iter().find(|m| {
-                    m.id == id && typename.is_none_or(|t| t.to_lowercase() == m.resource_type)
-                })
-            });
-            match held {
-                Some(record) => *value = record.data.clone(),
-                None => inner
-                    .values_mut()
-                    .for_each(|v| embed(v, mentions, depth + 1)),
+        Value::Array(items) => {
+            if let Some(item) = list_item(schema) {
+                for v in items {
+                    embed(bundle, item, v, mentions, depth + 1);
+                }
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(|v| embed(v, mentions, depth + 1)),
+        Value::Object(inner) => {
+            let Some((name, def)) = object_type(bundle, schema, inner) else {
+                return;
+            };
+            let t = name.to_lowercase();
+            let held = inner
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|id| mentions.iter().find(|m| m.id == id && m.resource_type == t));
+            match held {
+                Some(record) => *value = record.data.clone(),
+                None => {
+                    if let Some(props) = def.get("properties").and_then(Value::as_object) {
+                        embed_members(bundle, props, inner, mentions, depth + 1);
+                    }
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -734,12 +783,7 @@ fn scalar_args(args: &Map<String, Value>) -> Map<String, Value> {
 
 /// `resource` with each of `inputs` its type declares and it lacks.
 fn fill_from_args(bundle: &Bundle, resource: &mut StoredResource, inputs: &Map<String, Value>) {
-    let declared = bundle
-        .defs
-        .iter()
-        .find(|(name, _)| name.to_lowercase() == resource.resource_type)
-        .and_then(|(_, def)| def.get("properties"))
-        .and_then(Value::as_object);
+    let declared = props_of(bundle, &resource.resource_type);
     let (Some(declared), Value::Object(data)) = (declared, &mut resource.data) else {
         return;
     };

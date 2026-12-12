@@ -881,7 +881,7 @@ async fn store_answer(
             }
             objects.push(record);
         }
-        super::state::embed_mentions(&mut objects, &mentions);
+        super::state::embed_mentions(&rt.bundle, &mut objects, &mentions);
         objects
     };
     if !seeding {

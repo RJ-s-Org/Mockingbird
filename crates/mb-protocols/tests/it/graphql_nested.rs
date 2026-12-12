@@ -720,3 +720,64 @@ async fn an_action_answering_its_record_writes_it_and_leaves_its_mentions_held()
     );
     assert_mentions_held(&base).await;
 }
+
+#[tokio::test]
+async fn an_untyped_held_reference_keeps_the_record_of_its_field_s_type() {
+    // Plain ids shared across types: user "1" and repository "1" are both held, and
+    // the seeded issue's references to them carry no `__typename`. The update keeps
+    // the issue's held references; its held repository must stay the repository.
+    let state = Arc::new(MemoryStore::new(Duration::from_secs(3600)));
+    let key = mb_state::SessionKey {
+        workspace: "default".into(),
+        mock: "gh".into(),
+        session: "s1".into(),
+    };
+    let user = json!({"id": "1", "login": "octocat", "name": "The Octocat"});
+    let repo = json!({"id": "1", "name": "hello", "description": "Seeded description"});
+    let issue = json!({"id": "7", "title": "Old", "body": "Seeded body",
+        "author": user, "repository": repo});
+    let record = |t: &str, id: &str, data: &Value| mb_state::StoredResource {
+        resource_type: t.into(),
+        id: id.into(),
+        data: data.clone(),
+    };
+    mb_state::StateStore::seed(
+        state.as_ref(),
+        &key,
+        vec![
+            record("user", "1", &user),
+            record("repository", "1", &repo),
+            record("issue", "7", &issue),
+        ],
+    )
+    .await
+    .unwrap();
+    let base = serve_on(
+        PAYLOADS,
+        vec![json!({"__typename": "UpdateIssuePayload",
+            "issue": {"__typename": "Issue", "id": "7", "title": "New",
+            "author": {"__typename": "User", "id": "1", "login": "octocat", "name": "Made up"},
+            "repository": {"__typename": "Repository", "id": "1", "name": "hello",
+                "description": "Made up"}}})],
+        state,
+    )
+    .await;
+    gql(
+        &base,
+        r#"mutation { updateIssue(input: {id: "7", title: "New"}) { issue { id title
+            author { id login name } repository { id name description } } } }"#,
+    )
+    .await;
+    let read = gql(
+        &base,
+        r#"{ issue(id: "7") { title author { login name } repository { name description } } }"#,
+    )
+    .await;
+    assert_eq!(read["issue"]["title"], "New", "{read}");
+    assert_eq!(read["issue"]["author"]["name"], "The Octocat", "{read}");
+    assert_eq!(read["issue"]["repository"]["name"], "hello", "{read}");
+    assert_eq!(
+        read["issue"]["repository"]["description"], "Seeded description",
+        "{read}"
+    );
+}
