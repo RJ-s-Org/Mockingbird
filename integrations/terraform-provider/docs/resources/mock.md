@@ -80,7 +80,7 @@ output "orders_url" {
 - `llm_profile` (String) LLM profile the mock generates with (see `mockingbird_llm_profile`). Unset uses the server's default; without any, responses come from the faker.
 - `persona` (String) Persona the LLM answers in, e.g. `A terse payments API for a European marketplace`.
 - `route_prefix` (String) Path prefix the mock is served under on the data plane. Defaults to `/<name>`. Two mocks on overlapping hosts may not share a prefix.
-- `unknown_ids` (String) `generate` (default) or `404`: how a read of an id the session does not hold is answered.
+- `unknown_ids` (String) How a read of an id the session does not hold is answered: `inferred` (default) decides per resource type (`404` for a type the contract can create once the session has written a record of it, otherwise generated), `generate` always generates one, `404` answers the operation's 404, and `null` answers as `404` except that a nullable GraphQL field that would get a `NOT_FOUND` error answers `null` without one.
 - `webhooks` (Attributes List) Where the mock POSTs events after successful writes (at most 16 targets). (see [below for nested schema](#nestedatt--webhooks))
 - `workspace` (String) Workspace of the resource. Defaults to the provider's `workspace`.
 
