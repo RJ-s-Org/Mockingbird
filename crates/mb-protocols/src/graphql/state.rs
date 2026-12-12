@@ -6,6 +6,9 @@
 //! A mutation's objects are merged into what the session holds (the cart
 //! `cartLinesAdd` answers is the cart now); a query's are only added when
 //! the session holds none under their id, like a list read's seeded items.
+//! A held record a mutation's payload only mentions (an updated issue's
+//! author) keeps its held members, and an update's own record changes its
+//! scalars and references only by its input ([`keep_held`]).
 
 use mb_mcm::{Binding, Bundle, Effect, Operation, OperationKind};
 use mb_state::StoredResource;
@@ -67,6 +70,68 @@ pub(crate) fn placed_objects(
     body: &Value,
     args: &Map<String, Value>,
 ) -> Vec<(StoredResource, bool)> {
+    walked(bundle, op, sel, body, args)
+        .into_iter()
+        .map(|(r, _, listed, _)| (r, listed))
+        .collect()
+}
+
+/// What a held record a mutation's answer holds is to the mutation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// It writes the record: one nearest the payload's top (the issue `updateIssue`
+    /// answers, or the record a mutation returns itself), or one an `id` in the
+    /// arguments names (a cart line `cartLinesUpdate(lines: [{id, quantity}])` changes).
+    Own,
+    /// An item of a list of a record a create or an action writes (a cart's line
+    /// `cartLinesAdd` adds to): a child the write may change. An update changes only
+    /// the items its arguments name; the others (an issue's labels) are mentions.
+    Item,
+    /// Any other record: one it only mentions (the issue's author, its repository).
+    Mention,
+}
+
+/// [`placed_objects`] of a mutation's answer (an `update` or not), each with its
+/// [`Role`].
+pub(crate) fn written_objects(
+    bundle: &Bundle,
+    op: &Operation,
+    sel: &Selection,
+    body: &Value,
+    args: &Map<String, Value>,
+    update: bool,
+) -> Vec<(StoredResource, Role)> {
+    let found = walked(bundle, op, sel, body, args);
+    let top = found.iter().map(|(_, d, _, _)| *d).min().unwrap_or(0);
+    let mut named = Vec::new();
+    ids_named(args, &mut named, 0);
+    let mut roles: Vec<Role> = Vec::with_capacity(found.len());
+    for (record, depth, _, item_of) in &found {
+        let role = if *depth <= top || named.contains(&record.id) {
+            Role::Own
+        } else if !update && item_of.and_then(|i| roles.get(i)) == Some(&Role::Own) {
+            Role::Item
+        } else {
+            Role::Mention
+        };
+        roles.push(role);
+    }
+    found
+        .into_iter()
+        .zip(roles)
+        .map(|((record, ..), role)| (record, role))
+        .collect()
+}
+
+/// The objects of [`objects`], each with its depth, whether it sits in a list, and
+/// the record it is an item of (see `Walk::item_of`).
+fn walked(
+    bundle: &Bundle,
+    op: &Operation,
+    sel: &Selection,
+    body: &Value,
+    args: &Map<String, Value>,
+) -> Vec<(StoredResource, usize, bool, Option<usize>)> {
     let Some(schema) = op.success_output().and_then(|o| o.schema.as_ref()) else {
         return Vec::new();
     };
@@ -81,12 +146,13 @@ pub(crate) fn placed_objects(
         found: Vec::new(),
         listed: Vec::new(),
         in_list: false,
+        item_of: Vec::new(),
+        enclosing: (None, false),
     };
     walk.value(schema, sel, body, 0, None);
     if mode(op) == Some(Store::Merge) {
         let inputs = scalar_args(args);
-        // The records nearest the payload's top are what the input writes.
-        let nearest = walk.found.iter().map(|(_, d)| *d).min().unwrap_or(0).max(1);
+        let nearest = nearest(walk.found.iter().map(|(_, d)| *d));
         for (resource, depth) in &mut walk.found {
             if *depth <= nearest {
                 fill_from_args(bundle, resource, &inputs);
@@ -96,8 +162,176 @@ pub(crate) fn placed_objects(
     walk.found
         .into_iter()
         .zip(walk.listed)
-        .map(|((r, _), listed)| (r, listed))
+        .zip(walk.item_of)
+        .map(|(((r, depth), listed), item_of)| (r, depth, listed, item_of))
         .collect()
+}
+
+/// The depth of the records nearest a mutation payload's top (at least 1), of the
+/// `depths` they were found at: what its input writes.
+fn nearest(depths: impl Iterator<Item = usize>) -> usize {
+    depths.min().unwrap_or(0).max(1)
+}
+
+/// The `id` values of the objects in `members` (a mutation's arguments), its input
+/// objects and their lists.
+fn ids_named(members: &Map<String, Value>, out: &mut Vec<String>, depth: usize) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    for (name, member) in members {
+        match member {
+            Value::String(id) if name == "id" && !id.is_empty() => out.push(id.clone()),
+            Value::Number(n) if name == "id" => out.push(n.to_string()),
+            Value::Object(inner) => ids_named(inner, out, depth + 1),
+            Value::Array(items) => {
+                for inner in items.iter().filter_map(Value::as_object) {
+                    ids_named(inner, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether [`keep_held`] lays the session's copy over a record of `role` in the
+/// answer of a mutation (an `update` or not): over one it only mentions, and over
+/// an update's own record.
+pub(crate) fn keeps_held(role: Role, update: bool) -> bool {
+    role == Role::Mention || (role == Role::Own && update)
+}
+
+/// `answered`, a record of `role` a generated mutation answer holds (see
+/// [`keeps_held`]), with the members of `held`, the session's copy of it, standing
+/// over the answer's. A mentioned record keeps all of them. An update's own record
+/// keeps its scalars and the records it refers to (an object with an `id`), but for
+/// those its input sets ([`input_sets`]); what it holds below (a cart's `cost`, its
+/// `lines`) is the answer's. The answer adds the members the session's copy lacks.
+pub(crate) fn keep_held(
+    args: &Map<String, Value>,
+    answered: &mut StoredResource,
+    role: Role,
+    held: &StoredResource,
+) {
+    let (Value::Object(data), Value::Object(held)) = (&mut answered.data, &held.data) else {
+        return;
+    };
+    if role == Role::Mention {
+        data.extend(held.clone());
+        return;
+    }
+    let sets = input_sets(args, &answered.id);
+    for (name, value) in held {
+        let kept = match value {
+            Value::Object(inner) => inner.get("id").is_some_and(|id| !id.is_null()),
+            Value::Array(_) => false,
+            _ => true,
+        };
+        if kept && !sets.contains(name) {
+            data.insert(name.clone(), value.clone());
+        }
+    }
+}
+
+/// Sets each member of `objects` (an answer's records), or item of a list member, that
+/// holds one of `mentions`
+/// (held records the answer only mentions, as [`keep_held`] kept them) to that
+/// record, so a record the answer writes refers to the held author, not the model's
+/// restatement of it.
+pub(crate) fn embed_mentions(objects: &mut [StoredResource], mentions: &[StoredResource]) {
+    if mentions.is_empty() {
+        return;
+    }
+    let held = |inner: &Map<String, Value>| {
+        let id = inner.get("id").and_then(Value::as_str)?;
+        let typename = inner.get("__typename").and_then(Value::as_str);
+        mentions
+            .iter()
+            .find(|m| m.id == id && typename.is_none_or(|t| t.to_lowercase() == m.resource_type))
+    };
+    for object in objects {
+        let Value::Object(data) = &mut object.data else {
+            continue;
+        };
+        for member in data.values_mut() {
+            match member {
+                Value::Object(inner) => {
+                    if let Some(record) = held(inner) {
+                        *member = record.data.clone();
+                    }
+                }
+                Value::Array(items) => {
+                    for item in items {
+                        if let Value::Object(inner) = item
+                            && let Some(record) = held(inner)
+                        {
+                            *item = record.data.clone();
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The members an update's input sets on its record `id`: the members of the
+/// arguments and of the input objects below them that name no record of their own
+/// (`input: {id, title}`, PostGraphile's `input: {id, patch: {title}}`), and of any
+/// input object naming `id` (`lines: [{id, quantity}]`); a reference by id sets the
+/// member it names (`stateId` → `state`, `labelIds` → `labels`, `categoryIds` →
+/// `categories`).
+fn input_sets(args: &Map<String, Value>, id: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    input_keys(args, id, &mut keys, 0);
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |name: String| {
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    };
+    for key in keys {
+        if let Some(stem) = key.strip_suffix("Ids").or_else(|| key.strip_suffix("_ids")) {
+            add(format!("{stem}s"));
+            if let Some(stem) = stem.strip_suffix('y') {
+                add(format!("{stem}ies"));
+            }
+        } else if let Some(stem) = key.strip_suffix("Id").or_else(|| key.strip_suffix("_id")) {
+            add(stem.to_string());
+        }
+        add(key);
+    }
+    out
+}
+
+/// The member names [`input_sets`] reads in `members`: all of them at the top or in
+/// an object naming `id`, and those of the objects below that name no other record.
+fn input_keys(members: &Map<String, Value>, id: &str, out: &mut Vec<String>, depth: usize) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let names = |m: &Map<String, Value>| match m.get("id") {
+        Some(Value::String(own)) => Some(own == id),
+        Some(Value::Number(own)) => Some(own.to_string() == id),
+        _ => None,
+    };
+    if depth == 0 || names(members) != Some(false) {
+        out.extend(members.keys().cloned());
+    }
+    for member in members.values() {
+        match member {
+            Value::Object(inner) => input_keys(inner, id, out, depth + 1),
+            Value::Array(items) => {
+                // An item counts only when it names the record.
+                for inner in items.iter().filter_map(Value::as_object) {
+                    if names(inner) == Some(true) {
+                        input_keys(inner, id, out, depth + 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The scalar arguments a query's own object was read by that its type
@@ -251,6 +485,12 @@ struct Walk<'a> {
     listed: Vec<bool>,
     /// Whether the walk is inside a list now.
     in_list: bool,
+    /// For each of `found`, the one it sits in a list of (a cart's line): the
+    /// nearest record found above it, with a list between them.
+    item_of: Vec<Option<usize>>,
+    /// The nearest record found above the walk now, and whether a list was entered
+    /// below it.
+    enclosing: (Option<usize>, bool),
 }
 
 impl Walk<'_> {
@@ -273,10 +513,13 @@ impl Walk<'_> {
                     return;
                 };
                 let was = std::mem::replace(&mut self.in_list, true);
+                let enclosing = self.enclosing;
+                self.enclosing.1 = true;
                 for v in items {
                     self.value(item, sel, v, depth, parent);
                 }
                 self.in_list = was;
+                self.enclosing = enclosing;
             }
             Value::Object(obj) => {
                 let Some((name, def)) = object_type(self.bundle, schema, obj) else {
@@ -284,6 +527,7 @@ impl Walk<'_> {
                 };
                 let props = def.get("properties").and_then(Value::as_object);
                 let mut own = None;
+                let enclosing = self.enclosing;
                 let key = match (obj.get("id"), props) {
                     (Some(Value::String(id)), Some(p)) if p.contains_key("id") => Some(id.clone()),
                     // A query's own object of a type with no `id`, by its lookup member.
@@ -320,6 +564,9 @@ impl Walk<'_> {
                     }
                     own = Some((name.to_string(), scalars(&data)));
                     self.listed.push(self.in_list);
+                    self.item_of
+                        .push(self.enclosing.0.filter(|_| self.enclosing.1));
+                    self.enclosing = (Some(self.found.len()), false);
                     self.found.push((
                         StoredResource {
                             resource_type: name.to_lowercase(),
@@ -338,6 +585,9 @@ impl Walk<'_> {
                         continue;
                     };
                     self.value(field, child, member, depth + 1, parent);
+                }
+                if own.is_some() {
+                    self.enclosing = enclosing;
                 }
             }
             _ => {}
@@ -651,5 +901,60 @@ type Mutation {
             Value::Object(update_of(&bundle, &held, args.as_object().unwrap())),
             json!({"priority": 1, "extra": 9})
         );
+    }
+
+    #[test]
+    fn an_update_s_input_sets_its_members_and_the_ones_its_references_name() {
+        let args = json!({"input": {"id": "I_1", "title": "T", "stateId": "s",
+                "labelIds": ["l"], "categoryIds": ["c"], "patch": {"body": "B"}},
+            "lines": [{"id": "L_1", "quantity": 2}, {"id": "L_2", "note": "x"}]});
+        let args = args.as_object().unwrap();
+        let sets = input_sets(args, "I_1");
+        for member in ["title", "state", "labels", "categories", "body"] {
+            assert!(sets.iter().any(|s| s == member), "{member}: {sets:?}");
+        }
+        assert!(!sets.iter().any(|s| s == "quantity"), "{sets:?}");
+        let line = input_sets(args, "L_1");
+        assert!(line.iter().any(|s| s == "quantity"), "{line:?}");
+        assert!(!line.iter().any(|s| s == "note"), "{line:?}");
+    }
+
+    #[test]
+    fn an_update_s_own_record_keeps_its_held_scalars_and_references_but_not_its_parts() {
+        let held = StoredResource {
+            resource_type: "cart".into(),
+            id: "C_1".into(),
+            data: json!({"id": "C_1", "note": "held", "total": 1, "owner": {"id": "U_1"},
+                "cost": {"amount": 1}, "lines": [{"id": "L_1"}]}),
+        };
+        let mut answered = StoredResource {
+            data: json!({"id": "C_1", "note": "model", "total": 2, "owner": {"id": "U_2"},
+                "cost": {"amount": 2}, "lines": [{"id": "L_1"}, {"id": "L_2"}], "extra": 1}),
+            ..held.clone()
+        };
+        let args = json!({"id": "C_1", "input": {"total": 2}});
+        keep_held(args.as_object().unwrap(), &mut answered, Role::Own, &held);
+        assert_eq!(
+            answered.data,
+            json!({"id": "C_1", "note": "held", "total": 2, "owner": {"id": "U_1"},
+                "cost": {"amount": 2}, "lines": [{"id": "L_1"}, {"id": "L_2"}], "extra": 1})
+        );
+        let mut mentioned = StoredResource {
+            data: json!({"id": "C_1", "note": "model", "extra": 1}),
+            ..held.clone()
+        };
+        keep_held(
+            args.as_object().unwrap(),
+            &mut mentioned,
+            Role::Mention,
+            &held,
+        );
+        let mut expected = held.data.clone();
+        expected["extra"] = json!(1);
+        assert_eq!(mentioned.data, expected);
+        assert!(keeps_held(Role::Mention, false));
+        assert!(keeps_held(Role::Own, true));
+        assert!(!keeps_held(Role::Own, false));
+        assert!(!keeps_held(Role::Item, true));
     }
 }

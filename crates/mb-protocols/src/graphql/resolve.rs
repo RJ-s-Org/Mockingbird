@@ -853,11 +853,36 @@ async fn store_answer(
         named = copy;
         &named
     };
-    let placed = super::state::placed_objects(&rt.bundle, op, selection, body, args);
     // An answer no model wrote seeds no invented list items (see `held_lists`).
-    let mut objects = match seeding {
-        true => super::held_lists::seedable(rt, &plan.session, generated, placed).await,
-        false => placed.into_iter().map(|(r, _)| r).collect(),
+    let mut objects = if seeding {
+        let placed = super::state::placed_objects(&rt.bundle, op, selection, body, args);
+        super::held_lists::seedable(rt, &plan.session, generated, placed).await
+    } else {
+        // A held record the payload mentions keeps its held members, and an update's
+        // own record changes only by its input (see `keep_held`).
+        let update = rt
+            .described()
+            .op(&op.id)
+            .and_then(|d| d.kind)
+            .or_else(|| mb_mcm::world::OpKind::of(op))
+            == Some(mb_mcm::world::OpKind::Update);
+        let written = super::state::written_objects(&rt.bundle, op, selection, body, args, update);
+        let mut objects = Vec::with_capacity(written.len());
+        let mut mentions = Vec::new();
+        for (mut record, role) in written {
+            if super::state::keeps_held(role, update)
+                && let Some(held) =
+                    call::stored(rt, &plan.session, &record.resource_type, &record.id).await
+            {
+                super::state::keep_held(args, &mut record, role, &held);
+                if role == super::state::Role::Mention {
+                    mentions.push(record.clone());
+                }
+            }
+            objects.push(record);
+        }
+        super::state::embed_mentions(&mut objects, &mentions);
+        objects
     };
     if !seeding {
         super::nested::link_args(rt, &plan.session, &mut objects, args).await;
