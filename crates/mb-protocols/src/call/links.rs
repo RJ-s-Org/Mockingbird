@@ -715,6 +715,9 @@ struct Known<'a> {
     /// When no parent holds a link, the first parent's link built as its own would be
     /// ([`parent_place`]).
     built_parent: Option<Built>,
+    /// The record is one the call creates: its own link, written blind by a model (a
+    /// pool record's, a fill's), is built wherever it can be.
+    created: bool,
 }
 
 /// A link built afresh: its origin (none for a path alone) and path segments.
@@ -777,9 +780,11 @@ impl Known<'_> {
             let placed = placed.map(|(path, _)| path);
             // A drawn link showing no identity, relative or on a placeholder host (the
             // faker's `/harbor/cedar` or `https://example.com/harbor`), is the record's
-            // own link built afresh.
+            // own link built afresh; so is a created record's own link on any host (a
+            // model wrote it without knowing where the record is: owner and name
+            // swapped, another collection).
             if placed.is_none()
-                && url.origin.is_none_or(|o| placeholder(&host_of(o)))
+                && (self.created || url.origin.is_none_or(|o| placeholder(&host_of(o))))
                 && let Some(built) = self.own_under_parent(name)
             {
                 return (built != text).then_some(built);
@@ -1418,13 +1423,14 @@ pub(super) async fn settle(
         ),
         false => (Vec::new(), None),
     };
-    let known = known(
+    let mut known = known(
         rt,
         (t, &*links),
         record,
         read_params(&links.read, op, call),
         (&held, twin.as_deref()),
     );
+    known.created = op.kind == mb_mcm::OperationKind::Command(mb_mcm::Effect::Create);
     let Value::Object(members) = record else {
         return;
     };
@@ -1541,6 +1547,7 @@ fn known<'a>(
         twin,
         twin_owns,
         built_parent,
+        created: false,
     }
 }
 
@@ -1971,6 +1978,7 @@ mod tests {
             twin: None,
             twin_owns: Vec::new(),
             built_parent: None,
+            created: false,
         }
     }
 
