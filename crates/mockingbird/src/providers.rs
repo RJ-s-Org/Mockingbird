@@ -615,7 +615,7 @@ fn hint_for(error: &str) -> String {
     } else if e.contains("http 429") {
         "rate limited or out of credit at the provider".into()
     } else if e.contains("http 400") {
-        "the provider rejected the request: the model may not support JSON mode or temperature; try --json-schema false or another model".into()
+        "the provider rejected the request: the model may not support JSON mode or temperature; set the profile's output_mode to none (llm configure --output-mode none) or try another model".into()
     } else if e.contains("transport") || e.contains("timed out") || e.contains("no answer") {
         "the endpoint did not answer: check the base URL, network access, and that a local runtime is running".into()
     } else {
