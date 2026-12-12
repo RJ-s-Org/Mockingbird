@@ -1,7 +1,7 @@
 //! A generated update of a held cart (`cartLinesUpdate`): what the world computes
 //! (`totalQuantity` from the lines) follows the lines the update wrote, whatever
 //! total the model's payload gave, and the held members the input does not set (the
-//! cart's note, the line's merchandise) stay as held.
+//! cart's note, a line it does not name, the line's merchandise) stay as held.
 #![cfg(all(feature = "graphql", feature = "http-rest"))]
 
 use serde_json::json;
@@ -42,7 +42,8 @@ async fn a_generated_update_s_computed_total_follows_the_lines_it_wrote() {
         "lines": {"__typename": "CartLineConnection", "nodes": [
             {"__typename": "CartLine", "id": "L_1", "quantity": 5,
                 "merchandise": {"__typename": "ProductVariant", "id": "V_1", "title": "Made-up variant"}},
-            line("L_2", 2)]}}});
+            // A line the input does not name: the update leaves it as held.
+            line("L_2", 9)]}}});
     let h = support::graphql_described(
         mb_import::compile(SDL.as_bytes()).unwrap(),
         world,
@@ -98,6 +99,7 @@ async fn a_generated_update_s_computed_total_follows_the_lines_it_wrote() {
     );
     let cart = &read["data"]["cart"];
     assert_eq!(cart["lines"]["nodes"][0]["quantity"], 5, "{read}");
+    assert_eq!(cart["lines"]["nodes"][1]["quantity"], 2, "{read}");
     assert_eq!(cart["totalQuantity"], 7, "{read}");
     assert_eq!(cart["note"], "Held note", "{read}");
     assert_eq!(

@@ -233,45 +233,47 @@ pub(crate) fn keep_held(
     }
 }
 
-/// Sets each member of `objects` (an answer's records), or item of a list member, that
-/// holds one of `mentions`
-/// (held records the answer only mentions, as [`keep_held`] kept them) to that
-/// record, so a record the answer writes refers to the held author, not the model's
+/// Sets each object inside `objects` (an answer's records, at any depth: a member,
+/// a list's item, a connection's `nodes`) that is one of `mentions` (held records the
+/// answer only mentions, as [`keep_held`] kept them) to that record, so a record the
+/// answer writes holds the held author, or a cart's held line, not the model's
 /// restatement of it.
 pub(crate) fn embed_mentions(objects: &mut [StoredResource], mentions: &[StoredResource]) {
     if mentions.is_empty() {
         return;
     }
-    let held = |inner: &Map<String, Value>| {
-        let id = inner.get("id").and_then(Value::as_str)?;
-        let typename = inner.get("__typename").and_then(Value::as_str);
-        mentions
-            .iter()
-            .find(|m| m.id == id && typename.is_none_or(|t| t.to_lowercase() == m.resource_type))
-    };
     for object in objects {
-        let Value::Object(data) = &mut object.data else {
-            continue;
-        };
-        for member in data.values_mut() {
-            match member {
-                Value::Object(inner) => {
-                    if let Some(record) = held(inner) {
-                        *member = record.data.clone();
-                    }
-                }
-                Value::Array(items) => {
-                    for item in items {
-                        if let Value::Object(inner) = item
-                            && let Some(record) = held(inner)
-                        {
-                            *item = record.data.clone();
-                        }
-                    }
-                }
-                _ => {}
+        if let Value::Object(data) = &mut object.data {
+            for member in data.values_mut() {
+                embed(member, mentions, 0);
             }
         }
+    }
+}
+
+/// [`embed_mentions`] within `value`.
+fn embed(value: &mut Value, mentions: &[StoredResource], depth: usize) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    match value {
+        Value::Object(inner) => {
+            let id = inner.get("id").and_then(Value::as_str);
+            let typename = inner.get("__typename").and_then(Value::as_str);
+            let held = id.and_then(|id| {
+                mentions.iter().find(|m| {
+                    m.id == id && typename.is_none_or(|t| t.to_lowercase() == m.resource_type)
+                })
+            });
+            match held {
+                Some(record) => *value = record.data.clone(),
+                None => inner
+                    .values_mut()
+                    .for_each(|v| embed(v, mentions, depth + 1)),
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| embed(v, mentions, depth + 1)),
+        _ => {}
     }
 }
 
