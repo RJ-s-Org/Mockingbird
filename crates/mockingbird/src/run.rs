@@ -106,8 +106,41 @@ pub async fn run(args: RunArgs) -> anyhow::Result<ExitCode> {
             eprintln!("mockingbird: {note}");
         }
     }
+    if let Some(body) = readyz(&session.admin_url).await {
+        for note in spend_notes(&body) {
+            eprintln!("mockingbird: warning: {note}");
+        }
+    }
     session.close(args.keep).await;
     code
+}
+
+/// The `/readyz` reasons of `body` saying LLM calls are being answered by the faker
+/// because an LLM limit was hit: a provider marked unusable (no credit, a key past its
+/// limit) or backing off (rate limited), and a mock whose daily token budget is spent. Its answers
+/// still pass, so without this the command's output never shows they are no longer the
+/// model's.
+#[must_use]
+pub fn spend_notes(body: &serde_json::Value) -> Vec<String> {
+    const BUDGET: &str = ": daily token budget exhausted";
+    let Some(reasons) = body["reasons"].as_array() else {
+        return Vec::new();
+    };
+    reasons
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter_map(|reason| {
+            if reason.starts_with("llm profile ") {
+                Some(reason.to_string())
+            } else if reason.ends_with(BUDGET) {
+                Some(format!(
+                    "{reason}: its LLM calls are answered by the faker until UTC midnight (raise its daily_token_budget: `mocks.<name>.limits.daily_token_budget`, or the Admin API's mock `limits`)"
+                ))
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 /// The warning `run` prints when it started the server of `config` for this command
@@ -452,16 +485,18 @@ fn http() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-/// The JSON `/readyz` at `admin_url` answers with, if any.
+/// The JSON `/readyz` at `admin_url` answers with, if any; with `MB_ADMIN_TOKEN` as a
+/// bearer token when set, since a server with auth on shows its `reasons` (and who runs
+/// it) only to authenticated callers.
 async fn readyz(admin_url: &str) -> Option<serde_json::Value> {
-    http()
-        .get(format!("{admin_url}/readyz"))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
+    let mut req = http().get(format!("{admin_url}/readyz"));
+    if let Some(token) = std::env::var("MB_ADMIN_TOKEN")
         .ok()
+        .filter(|t| !t.is_empty())
+    {
+        req = req.bearer_auth(token);
+    }
+    req.send().await.ok()?.json().await.ok()
 }
 
 /// Who runs the server whose `/readyz` body is `body` when it is not the
@@ -574,5 +609,34 @@ mod tests {
             error.contains(holder) && error.contains("/p/mockingbird.yaml"),
             "{error}"
         );
+    }
+}
+
+#[cfg(test)]
+mod spend_tests {
+    use super::spend_notes;
+    use serde_json::json;
+
+    #[test]
+    fn spend_notes_keep_the_llm_limits_only() {
+        let body = json!({"status": "degraded", "reasons": [
+            "state store unreachable: refused",
+            "mock default/orders: daily token budget exhausted",
+            "llm profile default/main: unusable for this run (HTTP 402: no credit); 3 calls fell back to the faker without calling it",
+        ]});
+        let notes = spend_notes(&body);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(
+            notes[0].starts_with("mock default/orders: daily token budget exhausted: its LLM calls are answered by the faker")
+                && notes[0].contains("daily_token_budget"),
+            "{}",
+            notes[0]
+        );
+        assert!(
+            notes[1].starts_with("llm profile default/main: unusable"),
+            "{}",
+            notes[1]
+        );
+        assert!(spend_notes(&json!({"status": "ready"})).is_empty());
     }
 }

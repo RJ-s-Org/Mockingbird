@@ -201,11 +201,12 @@ impl Engine {
         &self.guards
     }
 
-    /// Whether the token budget forbids an LLM call now (logged when so).
+    /// Whether the token budget forbids an LLM call now (logged at debug when so:
+    /// the budget itself warns once, not on every refused call).
     pub(crate) fn budget_exhausted(&self) -> bool {
         let exhausted = self.guards.budget.as_ref().is_some_and(|b| b.exhausted());
         if exhausted {
-            tracing::warn!("token budget exhausted");
+            tracing::debug!("token budget exhausted");
         }
         exhausted
     }

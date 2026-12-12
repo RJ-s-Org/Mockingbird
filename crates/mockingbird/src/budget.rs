@@ -39,6 +39,9 @@ pub struct StoreTokenBudget {
     unflushed: AtomicU64,
     /// The day's total across replicas, as of the last flush.
     known_total: AtomicU64,
+    /// The UTC day the exhausted budget was last logged, so it is logged
+    /// once a day rather than on every refused call.
+    warned: Mutex<Option<NaiveDate>>,
 }
 
 impl std::fmt::Debug for StoreTokenBudget {
@@ -71,6 +74,7 @@ impl StoreTokenBudget {
             day: Mutex::new(today()),
             unflushed: AtomicU64::new(0),
             known_total: AtomicU64::new(0),
+            warned: Mutex::new(None),
         });
         tokio::spawn(flush_loop(Arc::downgrade(&budget)));
         budget
@@ -100,6 +104,31 @@ impl StoreTokenBudget {
     /// `/readyz`).
     pub fn is_exhausted(&self) -> bool {
         self.used() >= self.limit
+    }
+
+    /// Whether the exhausted budget has been logged today (the first refused
+    /// call of the day logs it at warn; later ones do not).
+    pub fn warned_today(&self) -> bool {
+        *self.warned.lock().unwrap_or_else(|p| p.into_inner()) == Some(today())
+    }
+
+    /// Logs at warn, once per UTC day for this budget (a reload or world change builds
+    /// a new one, and each replica keeps its own), that the budget is spent and calls are
+    /// answered by the faker until midnight.
+    fn warn_once(&self) {
+        let day = today();
+        let mut warned = self.warned.lock().unwrap_or_else(|p| p.into_inner());
+        if *warned == Some(day) {
+            return;
+        }
+        *warned = Some(day);
+        drop(warned);
+        tracing::warn!(
+            mock = %self.label,
+            limit = self.limit,
+            "daily token budget exhausted: this mock's LLM calls are answered by the faker \
+             until UTC midnight (raise mocks.<name>.limits.daily_token_budget, or the Admin API's mock limits)"
+        );
     }
 
     /// Writes the unflushed spend to the store and learns the day's total
@@ -151,6 +180,7 @@ impl mb_engine::TokenBudget for StoreTokenBudget {
         let exhausted = self.is_exhausted();
         if exhausted {
             metrics::counter!(BUDGET_EXHAUSTED_METRIC, "mock" => self.label.clone()).increment(1);
+            self.warn_once();
         }
         exhausted
     }
