@@ -75,7 +75,7 @@ An HTTP proxy that lets unmodified apps reach mocks by their real host names: it
 | `proxy.enabled` | bool | `false` | | `--proxy` | Whether `serve` starts the proxy. |
 | `proxy.host` | IP address | `127.0.0.1` | Off loopback, `proxy.unmapped` must be `block` | | The proxy's bind address. Off loopback anyone who reaches the port can use it, so `pass` (an open relay) is refused there. |
 | `proxy.port` | port | `8888` | | `--proxy-port` | The proxy's port. When it is not set, 8888 is taken and `server start -c` runs the proxy, a free port is written here. `proxy env` and `run` read it. |
-| `proxy.unmapped` | `pass`, `block` | `pass` | | | What happens to a host no mock claims: `pass` tunnels it to the real host; `block` answers 502 problem+json naming the host. Each such host is logged once. |
+| `proxy.unmapped` | `pass`, `block` | `pass` | | | What happens to a host no mock claims: `pass` tunnels it to the real host; `block` answers 502 problem+json naming the host. Each such host is logged once. With `pass`, `mockingbird run` and `verify --run` refuse a config that declares no mocks when its server serves none ([proxy guide](proxy.md#mockingbird-run)). |
 | `proxy.vendor_subdomains` | `block`, `pass` | `block` | | `mockingbird proxy --vendor-subdomains` | What happens to an unmapped host that shares a registrable domain (eTLD+1 by the Public Suffix List) with a host a mock lists, like `verify.twilio.com` or `twilio.com` next to a mocked `api.twilio.com`: `block` answers 502 problem+json naming the host and the mocked hosts of its domain, even under `proxy.unmapped: pass`, so test traffic never reaches the vendor a mock stands in for; `pass` leaves it to `proxy.unmapped`. IP literals and single-label hosts are never matched, and `foo.co.uk` and `bar.co.uk` are different domains. |
 | `proxy.images` | list of strings | `[]` | A host name (no port), optionally followed by a path prefix: `image.tmdb.org`, `movies-proxy.vercel.app/ipx` | | Requests answered with a generated placeholder PNG (a solid colour from the path; size from a `w123` path segment or an ipx-style `s_400x600`/`w_400` modifier, else 300×450). A path prefix scopes it to part of a host a mock serves, e.g. an image endpoint the browser fetches. |
 | `proxy.ca_dir` | path | `~/.mockingbird/ca` | Relative to the config file | `MB_CA_DIR` | Where the local CA (`ca.pem`, `ca.key`) is kept; created on first use, never installed system-wide. |
@@ -159,7 +159,7 @@ How the Admin API, console and CLI authenticate. Read at startup.
 | Key | Type | Default | Range / rule | Env / flag | Meaning |
 | --- | --- | --- | --- | --- | --- |
 | `llm` | section | | | | |
-| `llm.default_profile` | string | unset | A profile name | | Profile of mocks that name none. Set to `default` when the `MB_LLM_*` variables create that profile and none is set. |
+| `llm.default_profile` | string | unset | A profile name | | Profile of mocks that name none. Set to `default` when the `MB_LLM_*` variables create that profile and none is set. A mock left with no profile is answered by the faker (`X-Mockingbird-Fallback-Reason: no LLM is configured for this mock (offline)`). |
 | `llm.profiles` | map | `{}` | | | LLM profiles by name. The `MB_LLM_*` variables configure the profile named `default`. |
 | `llm.profiles.<name>` | section | | | | One profile. |
 | `llm.profiles.<name>.workspace` | string | `default` | | | Workspace the profile belongs to (created if missing). |

@@ -58,7 +58,7 @@ New project (writes `mockingbird.yaml` with storage, the profile and mocks):
 mockingbird init --provider openrouter --model google/gemini-2.5-flash --contract ./openapi.yaml
 ```
 
-Existing config file, or a second profile:
+Existing config file (a catalog example's names no profile, so it serves only faker answers until you add one), or a second profile:
 
 ```sh
 mockingbird llm configure --provider cloudflare-ai-gateway --account-id <id> -c mockingbird.yaml --default
@@ -88,7 +88,7 @@ mockingbird llm test -c mockingbird.yaml --profile openrouter
 
 - 401/403: wrong key or variable not exported in this shell.
 - 404: wrong model name, account ID or gateway ID.
-- 400: the model rejects JSON mode or temperature: try another model or `--json-schema false`.
+- 400: the model rejects JSON mode or temperature: try another model, or set the profile's `output_mode: none` (`llm configure ... --output-mode none`).
 - `latency_ms` above the profile timeout (60s by default): raise it with `--timeout 90s` or pick a faster model; otherwise the mock falls back to the faker.
 
 Finally serve (`mockingbird server start -c mockingbird.yaml`) and check a response header: `X-Mockingbird-Source: llm`. On `fallback`, `X-Mockingbird-Fallback-Reason` says why.
