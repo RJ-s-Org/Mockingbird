@@ -27,6 +27,13 @@
 //! record lacks. A comment a create stored, generated again inside its issue with
 //! another body and flags, shows the stored ones. The main list's items of a list
 //! read are left to [`lists::overlay_stored`], which knows their parent.
+//!
+//! An object whose schema names no record type (an inline schema, as a hand-written
+//! contract has) is taken for a record of a held type by [`inferred`] in a REST read's
+//! answer: it carries that type's own identity member (not a generic `id`), and its
+//! schema declares mostly that type's members. Such an object only shows what the
+//! session holds under its id; it is never given a new one. The record the call acts on
+//! is skipped, as a typed one is.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -68,7 +75,8 @@ const MAX_SHOWN: usize = 50;
 /// holds. `skip` is the record the call acts on, which keeps its id; `named_by`
 /// the member and value the call names its record by besides its id (GraphQL's
 /// `product(handle:)`): the answer's root under a held id whose record has another
-/// value there is another record.
+/// value there is another record. With `infer`, objects of no record type are taken for
+/// held ones by [`inferred`] too (a REST read's answer, the only one that shows them).
 pub(super) async fn remint<'a>(
     state: &mut StateAccess<'_>,
     session: &SessionKey,
@@ -76,9 +84,20 @@ pub(super) async fn remint<'a>(
     body: &mut Value,
     schema: Option<&'a Value>,
     (skip, named_by): (Option<Pair<'_>>, Option<Pair<'_>>),
+    infer: bool,
 ) -> Vec<Shown<'a>> {
     let mut found = Vec::new();
-    collect(rt, (body, schema), 0, (&mut Vec::new(), None), &mut found);
+    let mut guessed = Vec::new();
+    collect(
+        rt,
+        (body, schema),
+        0,
+        (&mut Vec::new(), None),
+        (&mut found, infer.then_some(&mut guessed)),
+    );
+    // Typed records first: an inferred object's parent is counted by the id it has after
+    // them.
+    found.extend(guessed);
     // (type, id) → the naming members and parent of the first record seen with it;
     // what each record shown again under an id became; the new id of the record at
     // each path.
@@ -95,6 +114,7 @@ pub(super) async fn remint<'a>(
         id,
         parent,
         schema,
+        inferred,
     } in found
     {
         if skip == Some((t.as_str(), id.as_str())) {
@@ -110,6 +130,29 @@ pub(super) async fn remint<'a>(
             (pt, pid)
         });
         let parent_id = parent.as_ref().map(|(_, id)| id.clone());
+        // An object taken for a record by its members only shows the held one; one the
+        // session does not hold, or holds inside another parent, stays as generated.
+        if inferred {
+            let key = (t.clone(), id.clone());
+            if !held_by.contains_key(&key)
+                && let Some(held) = state.get(session, &t, &id).await
+            {
+                held_by.insert(key.clone(), held);
+            }
+            if let Some(held) = held_by.get(&key)
+                && shown.len() < MAX_SHOWN
+                && !under_another(&held.data, parent.as_ref())
+            {
+                shown.push(Shown {
+                    path,
+                    member,
+                    id,
+                    schema,
+                    held: held.clone(),
+                });
+            }
+            continue;
+        }
         let key = (t.clone(), id.clone());
         let another = match seen.get(&key) {
             Some((first, _)) => differs(first, &names),
@@ -230,15 +273,19 @@ struct Found<'a> {
     parent: Option<Parent>,
     /// Its place's schema.
     schema: Option<&'a Value>,
+    /// Whether [`inferred`] took it for a record of its type.
+    inferred: bool,
 }
 
-/// Each object below the root with a record type and an identity (see [`Found`]).
+/// Each object with a record type and an identity (see [`Found`]) into `out`, and, with
+/// `guessed`, each object below the root of no record type that [`inferred`] takes for
+/// one (at most [`MAX_SHOWN`], apart from `out`'s cap).
 fn collect<'a>(
     rt: &'a MockRuntime,
     (value, schema): (&Value, Option<&'a Value>),
     depth: usize,
     (path, parent): (&mut Vec<Step>, Option<&Parent>),
-    out: &mut Vec<Found<'a>>,
+    (out, mut guessed): (&mut Vec<Found<'a>>, Option<&mut Vec<Found<'a>>>),
 ) {
     if depth > MAX_ENTITY_DEPTH || out.len() >= MAX_ENTITIES {
         return;
@@ -249,7 +296,13 @@ fn collect<'a>(
             let item = place.parts.iter().find_map(|p| p.get("items"));
             for (i, value) in items.iter().enumerate() {
                 path.push(Step::Index(i));
-                collect(rt, (value, item), depth + 1, (path, parent), out);
+                collect(
+                    rt,
+                    (value, item),
+                    depth + 1,
+                    (path, parent),
+                    (out, guessed.as_deref_mut()),
+                );
                 path.pop();
             }
         }
@@ -258,7 +311,9 @@ fn collect<'a>(
                 .get("__typename")
                 .and_then(Value::as_str)
                 .map(str::to_lowercase);
-            let record = place.record_type(rt.index()).or(typename).and_then(|t| {
+            let known = place.record_type(rt.index()).or(typename);
+            let typed = known.is_some();
+            let record = known.and_then(|t| {
                 let (member, id) = identity_members(rt, &t)
                     .into_iter()
                     .find_map(|m| Some((m, fields.get(m).and_then(Value::as_str)?)))?;
@@ -272,6 +327,22 @@ fn collect<'a>(
                     id: id.clone(),
                     parent: parent.cloned(),
                     schema,
+                    inferred: false,
+                });
+            } else if let Some(guessed) = guessed.as_deref_mut()
+                && !typed
+                && !path.is_empty()
+                && guessed.len() < MAX_SHOWN
+                && let Some((t, member, id)) = inferred(rt, fields, &place)
+            {
+                guessed.push(Found {
+                    path: path.clone(),
+                    t,
+                    member,
+                    id,
+                    parent: parent.cloned(),
+                    schema,
+                    inferred: true,
                 });
             }
             let this = record.map(|(t, _, id)| (t, id, path.clone()));
@@ -284,7 +355,7 @@ fn collect<'a>(
                         (value, place.property(field)),
                         depth + 1,
                         (path, inner),
-                        out,
+                        (out, guessed.as_deref_mut()),
                     );
                     path.pop();
                 }
@@ -292,6 +363,76 @@ fn collect<'a>(
         }
         _ => {}
     }
+}
+
+/// Members an object [`inferred`] takes for a record shares with the type's record
+/// schema, its identity member among them.
+const INFERRED_SHARED: usize = 3;
+
+/// The held type an object of no record type (`fields`, at `place`) is a record of,
+/// with its identity member and id. Of the types read by path, the one whose read
+/// identifies it by a member the object holds as text (Mapbox's `mapbox_id`) and
+/// `place` declares, never a generic `id` or `number` that many types share, where
+/// `place` and the type's record schema agree:
+///
+/// - they declare at least [`INFERRED_SHARED`] members in common, the identity one among
+///   them, and those are more than half of what `place` declares: a bookmark naming a
+///   place by its `mapbox_id`, with its own `name` and `note`, is no place;
+/// - when both are named definitions, they share one.
+///
+/// `None` when no type, or more than one, fits. Whether the session holds the id is
+/// for the caller to read.
+fn inferred(
+    rt: &MockRuntime,
+    fields: &Map<String, Value>,
+    place: &Place<'_>,
+) -> Option<(String, String, String)> {
+    let declared = lists::declared_names(&place.parts);
+    if declared.len() < INFERRED_SHARED {
+        return None;
+    }
+    let bundle = rt.bundle();
+    let mut found = None;
+    for (t, read) in &rt.index().detail_reads {
+        let Some(field) = bundle
+            .operations
+            .get(*read)
+            .and_then(|op| op.identity.as_ref())
+            .map(|identity| identity.field.as_str())
+        else {
+            continue;
+        };
+        // `id` (or `number`) identifies most types: it says nothing of which one.
+        if mb_mcm::is_generic_id(field) || field == "number" {
+            continue;
+        }
+        let Some(id) = fields.get(field).and_then(Value::as_str) else {
+            continue;
+        };
+        if !declared.contains(&field) {
+            continue;
+        }
+        let Some((op, shape)) = entities::type_check(rt, t) else {
+            continue;
+        };
+        let own = Place::of(rt, shape.or_else(|| op.success_output()?.schema.as_ref()));
+        if !place.defs.is_empty()
+            && !own.defs.is_empty()
+            && !place.defs.iter().any(|d| own.defs.contains(d))
+        {
+            continue;
+        }
+        let theirs = lists::declared_names(&own.parts);
+        let shared = declared.iter().filter(|m| theirs.contains(m)).count();
+        if !theirs.contains(&field) || shared < INFERRED_SHARED || shared * 2 <= declared.len() {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some((t.clone(), field.to_owned(), id.to_owned()));
+    }
+    found
 }
 
 /// Whether `held` refers to a parent of `parent`'s type (a member named for the type,

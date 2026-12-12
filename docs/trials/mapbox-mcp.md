@@ -199,7 +199,8 @@ The binary and plugin were `main` at `e3604a9c`, which includes #557 and #559. T
 |---|---|---|---|---|---|---|
 | 5 (model on) | 12/12 | 0 | 12 | 11 `llm` (one is the static image, F5), 1 `state` | p50 0.73 s, max 3.4 s (n = 10) | 11.8k / 3.9k |
 
-**F6 (engine, open): a generated list answer can reuse a held record's id with other members.**
+**F6 (engine, fixed): a generated list answer can reuse a held record's id with other members.**
+- Fixed: an object of no named type that carries a held type's identity member and is shaped like that type's records now shows the held record's members.
 - Details for the search result's id was answered from state with a different place: "Marina View Medical Centre" instead of "Bluebird Coffee Roasters". A record was already held under that id; where it came from isn't in the request log (it predates the agent's server log or came from its stored state).
 - The search answer used a placeholder-looking id, base64 of `urn:mbxpoi:1234567890`.
 - The search has no world identity (`no_identity`), so the engine can't tie its items to the held Place.
