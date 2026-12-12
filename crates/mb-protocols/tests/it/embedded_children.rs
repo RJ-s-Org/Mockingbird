@@ -766,3 +766,136 @@ async fn a_card_created_joins_the_cards_the_model_listed() {
     let ids = array_ids(&list);
     assert!(ids.contains(&1) && ids.contains(&new_id), "{list}");
 }
+
+/// A season the model wrote, then its show first read while the model fails (the
+/// faker answers, and the answer is not stored, so a retry may reach the model): the
+/// show lists that season as it was written, and no invented one.
+#[tokio::test]
+async fn a_show_first_read_offline_lists_the_season_the_model_wrote() {
+    for failure in [401, 503] {
+        let h = tmdb(vec![
+            json!({"_id": "x", "air_date": "2011-07-17", "id": 9999, "name": "Model season", "season_number": 3, "episodes": []}),
+            json!({"$llm_error": failure}),
+        ]);
+        let (status, _, season) = h.send("GET", "/3/tv/1396/season/3", None, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{season}");
+        assert_eq!(season["id"], 9999, "{season}");
+        let (status, headers, show) = h.send("GET", "/3/tv/1396", None, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{failure}: {show}");
+        assert_eq!(source(&headers), "fallback", "{failure}: {show}");
+        assert_eq!(show["id"], 1396, "{failure}: {show}");
+        assert_eq!(seasons_of(&show), [(3, 9999)], "{failure}: {show}");
+        assert_eq!(
+            show["seasons"][0]["name"], "Model season",
+            "{failure}: {show}"
+        );
+        assert_eq!(
+            show["seasons"][0]["air_date"], "2011-07-17",
+            "{failure}: {show}"
+        );
+        let (_, _, season) = h.send("GET", "/3/tv/1396/season/3", None, &[]).await;
+        assert_eq!(season["id"], 9999, "{failure}: {season}");
+        assert_eq!(keys(&h, "season").await, ["1396\u{1f}9999"], "{failure}");
+    }
+}
+
+/// With no model at all, a season read on its own route, then its show first read:
+/// the show lists that season as it was answered, and its filler is not kept.
+#[tokio::test]
+async fn a_show_first_read_offline_lists_the_season_read_before() {
+    let h = support::harness(
+        TMDB,
+        Vec::new(),
+        &HarnessOptions {
+            offline: true,
+            ..HarnessOptions::default()
+        },
+        |rt| rt,
+    );
+    let (status, _, season) = h.send("GET", "/3/tv/1396/season/3", None, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{season}");
+    let id = season["id"].as_u64().unwrap_or(u64::MAX);
+    let (status, _, show) = h.send("GET", "/3/tv/1396", None, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{show}");
+    assert_eq!(show["id"], 1396, "{show}");
+    assert_eq!(seasons_of(&show), [(3, id)], "{show}");
+    assert_eq!(show["seasons"][0]["name"], season["name"], "{show}");
+    let (_, headers, again) = h.send("GET", "/3/tv/1396", None, &[]).await;
+    assert_eq!(source(&headers), "state", "{again}");
+    assert_eq!(seasons_of(&again), [(3, id)], "{again}");
+}
+
+/// An item a caller created with no model, then its subscription first read with no
+/// model: the subscription is the one the item names, and its `items` hold that item
+/// as created.
+#[tokio::test]
+async fn a_subscription_first_read_offline_holds_the_item_created_for_it() {
+    let h = support::harness(
+        STRIPE,
+        Vec::new(),
+        &HarnessOptions {
+            offline: true,
+            ..HarnessOptions::default()
+        },
+        |rt| rt,
+    );
+    let (status, _, created) = h
+        .send(
+            "POST",
+            "/v1/subscription_items",
+            Some(json!({"subscription": "sub_new", "quantity": 3})),
+            &[],
+        )
+        .await;
+    assert!(status.is_success(), "{status} {created}");
+    let item_id = created["id"].as_str().unwrap_or_default().to_string();
+    assert_eq!(created["subscription"], "sub_new", "{created}");
+    let (status, _, sub) = h.send("GET", "/v1/subscriptions/sub_new", None, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{sub}");
+    assert_eq!(sub["id"], "sub_new", "{sub}");
+    assert_eq!(ids(&sub["items"]), [item_id.as_str()], "{sub}");
+    let listed = &sub["items"]["data"][0];
+    assert_eq!(listed["quantity"], 3, "{sub}");
+    assert_eq!(listed["subscription"], "sub_new", "{sub}");
+    assert_eq!(sub["items"]["has_more"], false, "{sub}");
+    assert_eq!(sub["items"]["total_count"], 1, "{sub}");
+    assert_eq!(
+        sub["items"]["url"], "/v1/subscription_items?subscription=sub_new",
+        "{sub}"
+    );
+}
+
+/// Items embedded in a list the model wrote, then their subscription first read with
+/// no model: its `items` are those items, as the model wrote them.
+#[tokio::test]
+async fn a_subscription_first_read_offline_holds_the_items_a_model_list_named() {
+    let h = stripe(vec![
+        json!({"object": "list", "data": [item("si_m1", 4), item("si_m2", 5)], "has_more": false,
+            "url": "/v1/subscription_items"}),
+        json!({"$llm_error": 503}),
+    ]);
+    let (status, _, list) = h
+        .send(
+            "GET",
+            "/v1/subscription_items?subscription=sub_1",
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let mut listed = ids(&list);
+    listed.sort();
+    assert_eq!(listed, ["si_m1", "si_m2"], "{list}");
+    let (status, _, sub) = h.send("GET", "/v1/subscriptions/sub_1", None, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{sub}");
+    assert_eq!(sub["id"], "sub_1", "{sub}");
+    let mut listed = ids(&sub["items"]);
+    listed.sort();
+    assert_eq!(listed, ["si_m1", "si_m2"], "{sub}");
+    for held in sub["items"]["data"].as_array().unwrap_or(&Vec::new()) {
+        let quantity = if held["id"] == "si_m1" { 4 } else { 5 };
+        assert_eq!(held["quantity"], quantity, "{sub}");
+        assert_eq!(held["subscription"], "sub_1", "{sub}");
+    }
+    assert_eq!(sub["items"]["total_count"], 2, "{sub}");
+}
