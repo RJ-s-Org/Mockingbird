@@ -2,6 +2,7 @@
 //! entries, a Swagger 2 response's `examples`) is kept on its output variant, once,
 //! with each list cut to its first item: what an offline answer reads of it is its
 //! members' values, not its length.
+#![cfg(test)]
 
 use mb_import::compile;
 use mb_mcm::{Bundle, StatusSelector};
