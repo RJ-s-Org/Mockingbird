@@ -3895,14 +3895,19 @@ fn reflected(
         body
     } else {
         let body = force_identity(validator, op, call, target, body);
-        force_lookups(validator, op, call, body)
+        // A held record found by its key keeps its own values.
+        match target {
+            Some(_) => body,
+            None => force_lookups(validator, op, call, body),
+        }
     });
     response
 }
 
-/// `body`, a GraphQL query's answer of one record, with each other argument the query
-/// looked it up by in the record's member of its name (`repository(owner: "acme",
-/// name: "sprocket")` → `name: "sprocket"`), as the API answers the record it found:
+/// `body`, a GraphQL query's answer of one record the session does not hold, with each
+/// other argument the query looked it up by in the record's member of its name
+/// (`repository(owner: "acme", name: "sprocket")` → `name: "sprocket"`), as the API
+/// answers the record it found:
 /// a model may draw another value (the persona's other repository), and the record
 /// would be stored, and found again, under that. [`force_identity`] sets the one
 /// argument a lookup by one value names; this sets the rest. Only a string or number
