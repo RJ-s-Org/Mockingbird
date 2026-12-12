@@ -50,5 +50,5 @@ output "payments_operations" {
 - `protocols` (List of String) Protocols of the active contract.
 - `route_prefix` (String) Path prefix on the data plane.
 - `source` (String) `api` or `file`.
-- `unknown_ids` (String) `generate` or `404`.
+- `unknown_ids` (String) `inferred`, `generate`, `404` or `null`.
 - `url` (String) The provider's `data_plane_url` plus the route prefix; null without `data_plane_url`.

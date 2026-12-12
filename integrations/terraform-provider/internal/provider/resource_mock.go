@@ -101,11 +101,11 @@ func (r *mockResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 		Validators:          []validator.String{stringvalidator.OneOf("on", "off")},
 	}
 	attrs["unknown_ids"] = schema.StringAttribute{
-		MarkdownDescription: "`generate` (default) or `404`: how a read of an id the session does not hold is answered.",
+		MarkdownDescription: "How a read of an id the session does not hold is answered: `inferred` (default) decides per resource type (`404` for a type the contract can create once the session has written a record of it, otherwise generated), `generate` always generates one, `404` answers the operation's 404, and `null` answers as `404` except that a nullable GraphQL field that would get a `NOT_FOUND` error answers `null` without one.",
 		Optional:            true,
 		Computed:            true,
-		Default:             stringdefault.StaticString("generate"),
-		Validators:          []validator.String{stringvalidator.OneOf("generate", "404")},
+		Default:             stringdefault.StaticString("inferred"),
+		Validators:          []validator.String{stringvalidator.OneOf("inferred", "generate", "404", "null")},
 	}
 	attrs["contract_sha256"] = schema.StringAttribute{
 		MarkdownDescription: "Hex sha256 of the contract source: the configured one in a plan, and the served version's `source_digest` after refresh. A difference means a new version is uploaded.",

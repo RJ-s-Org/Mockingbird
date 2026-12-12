@@ -62,7 +62,7 @@ func (d *mockDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, r
 			"llm_profile":          str("LLM profile."),
 			"header_overrides":     schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether `X-Mockingbird-*` headers are honoured."},
 			"consistency":          str("`on` or `off`."),
-			"unknown_ids":          str("`generate` or `404`."),
+			"unknown_ids":          str("`inferred`, `generate`, `404` or `null`."),
 			"default_scenario":     str("Scenario applied when a call names none."),
 			"data_plane_auth_mode": str("`none`, `api_key` or `passthrough_validate`."),
 			"source":               str("`api` or `file`."),

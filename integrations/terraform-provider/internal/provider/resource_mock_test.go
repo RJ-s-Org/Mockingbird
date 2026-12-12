@@ -67,7 +67,7 @@ func TestAccMock_lifecycle(t *testing.T) {
 					resource.TestCheckResourceAttr("mockingbird_mock.test", "protocols.#", "1"),
 					resource.TestCheckResourceAttr("mockingbird_mock.test", "protocols.0", "http"),
 					resource.TestCheckResourceAttr("mockingbird_mock.test", "header_overrides", "true"),
-					resource.TestCheckResourceAttr("mockingbird_mock.test", "unknown_ids", "generate"),
+					resource.TestCheckResourceAttr("mockingbird_mock.test", "unknown_ids", "inferred"),
 					resource.TestCheckResourceAttr("mockingbird_mock.test", "webhooks.0.url", "https://hooks.example.test/in?token=abc"),
 					resource.TestMatchResourceAttr("mockingbird_mock.test", "url", regexp.MustCompile(`^http://127\.0\.0\.1:\d+/`+name+`$`)),
 					resource.TestMatchResourceAttr("mockingbird_mock.test", "contract_sha256", regexp.MustCompile(`^[0-9a-f]{64}$`)),
