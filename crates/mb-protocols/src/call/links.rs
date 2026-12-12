@@ -29,7 +29,9 @@
 //!   (`…/issues/42#issuecomment-1` for a comment) is the parent's URL, its fragment kept.
 //!   The record's own link (`url`, `href`, `resourcePath`, `html_url`, `htmlUrl`)
 //!   holding a drawn word, or a link showing no identity that is relative or on a
-//!   placeholder host, is built there: the parent's URL, the type's name in the plural
+//!   placeholder host, or, on a record the call creates, a link on any host that is
+//!   not under its parent's place (a model's blind guess, owner and name swapped), is
+//!   built there: the parent's URL, the type's name in the plural
 //!   and the record's numeric identity (`…/owner/repo/issues/7`), else its first. When
 //!   the type has a twin, the same type in another mock of its `shares` group read by
 //!   path ([`Twin`]), its own link (a drawn word, or a value on a placeholder or known
@@ -715,6 +717,10 @@ struct Known<'a> {
     /// When no parent holds a link, the first parent's link built as its own would be
     /// ([`parent_place`]).
     built_parent: Option<Built>,
+    /// The record is one the call creates: its own link, written blind by a model (a
+    /// pool record's, a fill's), is built under its parent's known place when it lies
+    /// elsewhere (types with no read by path).
+    created: bool,
 }
 
 /// A link built afresh: its origin (none for a path alone) and path segments.
@@ -777,9 +783,20 @@ impl Known<'_> {
             let placed = placed.map(|(path, _)| path);
             // A drawn link showing no identity, relative or on a placeholder host (the
             // faker's `/harbor/cedar` or `https://example.com/harbor`), is the record's
-            // own link built afresh.
+            // own link built afresh; so is a created record's own link on any host that
+            // is not at or under its parent's place (a model wrote it without knowing where the
+            // record is: owner and name swapped), when that place is known.
+            let misplaced = self.created
+                && self.parent_link(name).is_some_and(|parent| {
+                    !(url.segments.len() >= parent.segments.len()
+                        && url
+                            .segments
+                            .iter()
+                            .zip(&parent.segments)
+                            .all(|(a, b)| a == b))
+                });
             if placed.is_none()
-                && url.origin.is_none_or(|o| placeholder(&host_of(o)))
+                && (misplaced || url.origin.is_none_or(|o| placeholder(&host_of(o))))
                 && let Some(built) = self.own_under_parent(name)
             {
                 return (built != text).then_some(built);
@@ -1418,13 +1435,14 @@ pub(super) async fn settle(
         ),
         false => (Vec::new(), None),
     };
-    let known = known(
+    let mut known = known(
         rt,
         (t, &*links),
         record,
         read_params(&links.read, op, call),
         (&held, twin.as_deref()),
     );
+    known.created = op.kind == mb_mcm::OperationKind::Command(mb_mcm::Effect::Create);
     let Value::Object(members) = record else {
         return;
     };
@@ -1541,6 +1559,7 @@ fn known<'a>(
         twin,
         twin_owns,
         built_parent,
+        created: false,
     }
 }
 
@@ -1971,7 +1990,59 @@ mod tests {
             twin: None,
             twin_owns: Vec::new(),
             built_parent: None,
+            created: false,
         }
+    }
+
+    /// A created record of a type with no read by path keeps a link that sits under its
+    /// parent's place (a comment's `…/issues/42#issuecomment-1`) and one with no parent
+    /// known, and has one placed elsewhere (owner and name swapped) built under it.
+    #[test]
+    fn a_created_record_s_link_is_built_under_its_parent_only_when_elsewhere() {
+        let links = TypeLinks::default();
+        let parent = |segments: &[&str]| Built {
+            origin: Some("https://api.tracker.test".to_owned()),
+            segments: segments.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let known = |owns: &[&str], collection: &str, built_parent: Option<Built>| Known {
+            links: &links,
+            params: HashMap::new(),
+            own: None,
+            owns: owns.iter().map(|s| (*s).to_owned()).collect(),
+            base: Vec::new(),
+            host: Some("api.tracker.test"),
+            accepted: vec!["api.tracker.test".to_owned()],
+            parents: &[],
+            collection: collection.to_owned(),
+            twin: None,
+            twin_owns: Vec::new(),
+            built_parent,
+            created: true,
+        };
+        let swapped = known(&["7"], "tickets", Some(parent(&["acme", "roadmap"])));
+        assert_eq!(
+            swapped
+                .settle("url", "https://api.tracker.test/roadmap/acme/tickets/7")
+                .as_deref(),
+            Some("https://api.tracker.test/acme/roadmap/tickets/7")
+        );
+        let comment = known(
+            &["IC_1"],
+            "issuecomments",
+            Some(parent(&["acme", "roadmap", "issues", "42"])),
+        );
+        assert_eq!(
+            comment.settle(
+                "url",
+                "https://api.tracker.test/acme/roadmap/issues/42#issuecomment-1"
+            ),
+            None
+        );
+        let orphan = known(&["P_1"], "projects", None);
+        assert_eq!(
+            orphan.settle("url", "https://api.tracker.test/acme/roadmap"),
+            None
+        );
     }
 
     fn pulls() -> TypeLinks {

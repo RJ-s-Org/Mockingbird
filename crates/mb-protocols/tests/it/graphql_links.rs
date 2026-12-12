@@ -221,3 +221,121 @@ type Mutation { previewTicket(title: String!): PreviewTicketPayload }
         "{body}"
     );
 }
+
+/// A record a GraphQL create makes from a pool record the model wrote ahead (its
+/// `url` at another place on the mock's own host: owner and name swapped) is served at
+/// its own place under its parent, the parent's link built from what it was looked up
+/// by, whatever the pool record held: a model writes a created record's link blind,
+/// and the engine knows where the record is.
+#[tokio::test]
+async fn a_created_record_s_model_written_link_is_rebuilt_under_its_parent() {
+    const TRACKER: &str = r#"
+type Owner { login: String! }
+type Project { id: ID! name: String! owner: Owner! }
+type Ticket { id: ID! number: Int! title: String! body: String! url: String! project: Project! }
+input CreateTicketInput { projectId: ID! title: String! }
+type CreateTicketPayload { ticket: Ticket }
+type Query { project(owner: String!, name: String!): Project ticket(id: ID!): Ticket }
+type Mutation { createTicket(input: CreateTicketInput!): CreateTicketPayload }
+"#;
+    let doc: mb_mcm::world::World = serde_json::from_value(json!({
+        "version": 1,
+        "types": {"ticket": {"identity": {"member": "id"}}},
+        "operations": {
+            "Query.ticket": {"kind": "read", "type": "ticket", "target": {"member": "id"}},
+            "Mutation.createTicket": {"kind": "create", "type": "ticket", "answer": {"record": "/ticket"}}
+        }
+    }))
+    .unwrap();
+    let store: Arc<dyn StateStore> = Arc::new(MemoryStore::new(Duration::from_secs(3600)));
+    let key = SessionKey {
+        workspace: "default".into(),
+        mock: "gh".into(),
+        session: "s1".into(),
+    };
+    store
+        .upsert(
+            &key,
+            StoredResource {
+                resource_type: "project".into(),
+                id: "P_1".into(),
+                data: json!({"__typename": "Project", "id": "P_1", "name": "roadmap",
+                    "owner": {"__typename": "Owner", "login": "acme"}}),
+            },
+        )
+        .await
+        .unwrap();
+    // The pool's one call: tickets whose links the model wrote at another place.
+    let ticket = |i: usize| {
+        json!({"__typename": "Ticket", "id": format!("T_{i}"), "number": i,
+            "title": format!("Pooled {i}"), "body": format!("Pool body {i}"),
+            "url": format!("https://api.tracker.test/roadmap/acme/tickets/{i}"),
+            "project": {"__typename": "Project", "id": "P_9", "name": "other",
+                "owner": {"__typename": "Owner", "login": "someone"}}})
+    };
+    let project = |i: usize| {
+        json!({"__typename": "Project", "id": format!("P_{}", i + 10), "name": format!("p{i}"),
+            "owner": {"__typename": "Owner", "login": "someone"}})
+    };
+    // The pool fills projects first, then tickets: two calls of five each.
+    let batches = [
+        (1..=5).map(project).collect::<Vec<_>>(),
+        (6..=10).map(project).collect(),
+        (1..=5).map(ticket).collect(),
+        (6..=10).map(ticket).collect(),
+    ];
+    let provider = Arc::new(mb_llm::ScriptedProvider::new(
+        batches
+            .iter()
+            .map(|records| Ok(json!({ "records": records }).to_string()))
+            .collect(),
+    ));
+    let bundle = compile(TRACKER.as_bytes()).unwrap();
+    let base_world = mb_mcm::world::tier0(&bundle);
+    let (world, refused) = mb_mcm::world::effective(&bundle, &base_world, &doc);
+    assert!(refused.is_empty(), "{refused:?}");
+    let mut rt = MockRuntime::new(
+        "gh",
+        Arc::new(bundle),
+        Arc::new(Engine::new(
+            Some(provider as Arc<dyn mb_llm::Provider>),
+            EngineConfig::default(),
+        )),
+        Arc::clone(&store),
+    )
+    .with_world(&base_world, &world, 1);
+    rt.hosts = vec!["api.tracker.test".into()];
+    let rt = Arc::new(rt);
+    mb_protocols::fill_record_pool(Arc::downgrade(&rt), 60_000).await;
+    assert_eq!(
+        rt.pool.sizes().get("ticket"),
+        Some(&10),
+        "{:?}",
+        rt.pool.sizes()
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = graphql::try_router(rt).unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let base = format!("http://{addr}");
+
+    let made = gql(
+        &base,
+        r#"mutation { createTicket(input: {projectId: "P_1", title: "Crash"}) { ticket { id number body url } } }"#,
+    )
+    .await;
+    let ticket = &made["data"]["createTicket"]["ticket"];
+    // The pool record's values (its `body`) made it, but not its link.
+    assert!(
+        ticket["body"]
+            .as_str()
+            .is_some_and(|b| b.starts_with("Pool body")),
+        "{made}"
+    );
+    let number = ticket["number"].as_i64().unwrap();
+    assert_eq!(
+        ticket["url"],
+        format!("https://api.tracker.test/acme/roadmap/tickets/{number}"),
+        "{made}"
+    );
+}
