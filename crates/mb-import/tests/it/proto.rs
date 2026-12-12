@@ -176,6 +176,7 @@ fn streaming_flags_map_to_kinds() {
             schema: Some(json!({"$ref": "#/$defs/routeguide.Feature"})),
             headers: Default::default(),
             description: None,
+            examples: Vec::new(),
         }]
     );
     assert_eq!(get.resource_type.as_deref(), Some("feature"));

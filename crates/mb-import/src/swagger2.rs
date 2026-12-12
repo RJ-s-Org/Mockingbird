@@ -9,7 +9,7 @@ use crate::openapi3::{
     info_description, invalid, is_event_stream, is_json_media, keep_example_links, non_json_schema,
     response_description, slug, stream_item_schema, stream_kind, success_responses,
 };
-use crate::schema::normalize_schema;
+use crate::schema::{MAX_MEDIA_EXAMPLES, kept_example, normalize_schema};
 use crate::security::compile_security;
 use crate::{Ctx, ImportError};
 use mb_mcm::{
@@ -220,12 +220,30 @@ fn compile_outputs(doc: &Value, op: &Value, at: &str) -> Result<Vec<OutputVarian
                     .collect()
             })
             .unwrap_or_default();
+        // The response's examples for a JSON media type, when its body is JSON.
+        let mut examples: Vec<Value> = Vec::new();
+        if content_type.as_deref().is_some_and(is_json_media) {
+            let given = resp.get("examples").and_then(Value::as_object);
+            for (_, example) in given
+                .into_iter()
+                .flatten()
+                .filter(|(m, _)| is_json_media(m))
+            {
+                let Some(example) = kept_example(example) else {
+                    continue;
+                };
+                if examples.len() < MAX_MEDIA_EXAMPLES && !examples.contains(&example) {
+                    examples.push(example);
+                }
+            }
+        }
         outputs.push(OutputVariant {
             status: selector,
             content_type,
             schema,
             headers,
             description: response_description(resp, selector),
+            examples,
         });
     }
     Ok(outputs)

@@ -17,6 +17,7 @@ mod faker_validity;
 mod fill;
 mod generate;
 mod guards;
+mod media_examples;
 mod message;
 mod perf;
 mod pii;

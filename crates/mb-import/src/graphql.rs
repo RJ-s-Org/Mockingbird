@@ -1194,6 +1194,7 @@ fn operation(
             schema: Some(output_type_schema(schema, &f.ty)),
             headers: Default::default(),
             description: None,
+            examples: Vec::new(),
         }],
         resource_type,
         identity,

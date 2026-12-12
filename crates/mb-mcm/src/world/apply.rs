@@ -249,6 +249,7 @@ mod tests {
                 schema: Some(schema),
                 headers: Map::new(),
                 description: None,
+                examples: Vec::new(),
             }],
             resource_type: None,
             identity: None,

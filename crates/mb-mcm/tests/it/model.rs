@@ -60,6 +60,7 @@ fn out(status: StatusSelector) -> OutputVariant {
         schema: None,
         headers: Default::default(),
         description: None,
+        examples: Vec::new(),
     }
 }
 
@@ -423,6 +424,7 @@ fn operation_target_and_stream_item_schema() {
             schema: Some(json!({"type": "string"})),
             headers: Default::default(),
             description: None,
+            examples: Vec::new(),
         }],
     );
     assert_eq!(o.target(), "GET /orders/{id}");

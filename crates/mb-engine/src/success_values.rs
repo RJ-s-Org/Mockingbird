@@ -18,20 +18,26 @@ const MAX_DEPTH: usize = 12;
 /// a resource an error embeds (an error's `payment_intent` and its `status`).
 const ERROR_LEVELS: usize = 2;
 
-/// `prefer`: the scalar values `op`'s 2xx responses' examples (of the body and of its
-/// members) give each member.
+/// `prefer`: the scalar values `op`'s 2xx responses' examples (their media types'
+/// and their schemas', of the body and of its members) give each member.
 pub(crate) fn prefer(bundle: &Bundle, op: &Operation) -> Map<String, Value> {
     let mut out = Map::new();
     for variant in &op.outputs {
-        if let (StatusSelector::Code(200..=299), Some(schema)) = (&variant.status, &variant.schema)
-        {
+        if !matches!(variant.status, StatusSelector::Code(200..=299)) {
+            continue;
+        }
+        for example in &variant.examples {
+            example_values(example, &mut out, 0, MAX_DEPTH);
+        }
+        if let Some(schema) = &variant.schema {
             Walk::new(bundle, false, MAX_DEPTH).schema(schema, &mut out, 0, 0);
         }
     }
     out
 }
 
-/// `avoid`: the enum, `const` and example values each member of the first
+/// `avoid`: the enum, `const` and example values (of the schema or the media type)
+/// each member of the first
 /// [`ERROR_LEVELS`] object levels has in the 4xx and 5xx responses of every operation
 /// of `bundle` (a `default` response counts as an error where its operation declares
 /// a 2xx). The same for every operation, so built once per contract.
@@ -47,7 +53,13 @@ pub(crate) fn avoid(bundle: &Bundle) -> Map<String, Value> {
                 StatusSelector::Code(c) => c >= 400,
                 StatusSelector::Default => has_success,
             };
-            if let (true, Some(schema)) = (error, &variant.schema) {
+            if !error {
+                continue;
+            }
+            for example in &variant.examples {
+                example_values(example, &mut out, 0, ERROR_LEVELS);
+            }
+            if let Some(schema) = &variant.schema {
                 Walk::new(bundle, true, ERROR_LEVELS).schema(schema, &mut out, 0, 0);
             }
         }
