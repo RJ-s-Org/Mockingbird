@@ -421,6 +421,11 @@ components:
         Absent,
         Inferred,
         SameName,
+        /// Inferred, its links shown by a `pattern` alone: no example, no `format`.
+        Patterned,
+        /// Named as the GraphQL one, its read answering a record whose page link has a
+        /// `pattern` alone (`…/mr/{n}`) while the type's definition has an example.
+        PatternedRead,
     }
 
     async fn merges(peer: Peer) -> Merges {
@@ -469,14 +474,32 @@ components:
         rt.shared_types = types.clone();
         rt.shared_types.join(&rt);
         let rest = (peer != Peer::Absent).then(|| {
-            let bundle = compile(MERGES_REST.as_bytes()).unwrap();
+            let rest_doc = match peer {
+                Peer::Patterned => MERGES_REST
+                    .replace(
+                        r#"{type: string, format: uri, example: "https://api.tracker.test/projects/acme/roadmap/merges/12"}"#,
+                        r#"{type: string, pattern: "^https://api\\.tracker\\.test/projects/[a-z]+/[a-z]+/merges/[0-9]{1,4}$"}"#,
+                    )
+                    .replace(
+                        r#"{type: string, format: uri, example: "https://tracker.test/acme/roadmap/merge/12"}"#,
+                        r#"{type: string, pattern: "^https://tracker\\.test/[a-z][a-z0-9-]{2,15}/[a-z][a-z0-9-]{2,20}/merge/[0-9]{1,4}$"}"#,
+                    ),
+                Peer::PatternedRead => MERGES_REST.replace(
+                    r##"schema: {$ref: "#/components/schemas/MergeRequest"}"##,
+                    r##"schema: {type: object, required: [id, number, url, html_url], properties: {id: {type: integer}, number: {type: integer}, url: {type: string, format: uri}, html_url: {type: string, pattern: "^https://tracker\\.test/[a-z]+/[a-z]+/mr/[0-9]+$"}}}"##,
+                ),
+                _ => MERGES_REST.to_owned(),
+            };
+            assert!(peer != Peer::PatternedRead || rest_doc.contains("/mr/"), "{rest_doc}");
+            assert!(peer != Peer::Patterned || !rest_doc.contains("example"), "{rest_doc}");
+            let bundle = compile(rest_doc.as_bytes()).unwrap();
             let mut rest = MockRuntime::new(
                 "tracker-rest",
                 Arc::new(bundle.clone()),
                 Arc::new(Engine::new(None, EngineConfig::default())),
                 Arc::clone(&store),
             );
-            if peer == Peer::SameName {
+            if matches!(peer, Peer::SameName | Peer::PatternedRead) {
                 let doc: mb_mcm::world::World = serde_json::from_value(json!({
                     "version": 1,
                     "types": {"mergerequest": {"identity": {"member": "number"}}},
@@ -554,6 +577,28 @@ components:
         assert_eq!(
             url,
             format!("https://tracker.test/acme/roadmap/mergerequests/{number}")
+        );
+    }
+
+    /// A twin whose contract shows its links by a `pattern` alone, with no example
+    /// (a hand-written contract), lays the link out as the pattern spells it.
+    #[tokio::test]
+    async fn a_twin_showing_its_links_by_a_pattern_lays_the_url_out() {
+        let (url, number) = create_merge_request(&merges(Peer::Patterned).await).await;
+        assert_eq!(
+            url,
+            format!("https://tracker.test/acme/roadmap/merge/{number}")
+        );
+    }
+
+    /// A pattern is only what a link with no example anywhere is drawn from: the type's
+    /// definition's example wins over a pattern its read's answer shows.
+    #[tokio::test]
+    async fn a_twin_s_example_wins_over_a_pattern_its_read_shows() {
+        let (url, number) = create_merge_request(&merges(Peer::PatternedRead).await).await;
+        assert_eq!(
+            url,
+            format!("https://tracker.test/acme/roadmap/merge/{number}")
         );
     }
 
