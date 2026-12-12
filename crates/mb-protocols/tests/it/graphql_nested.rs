@@ -559,3 +559,164 @@ async fn a_generated_mention_of_a_held_record_keeps_its_held_members() {
     assert_eq!(user["user"]["id"], "U_1", "{user}");
     assert_eq!(user["user"]["name"], "The Octocat", "{user}");
 }
+
+const PAYLOADS: &str = r"
+type Query {
+  user(login: String!): User
+  repository(owner: String!, name: String!): Repository
+  issue(id: ID!): Issue
+}
+enum IssueState { OPEN CLOSED }
+type User { id: ID! login: String! name: String }
+type Repository { id: ID! name: String! description: String }
+type Comment { id: ID! body: String! }
+type Label { id: ID! name: String! }
+type Issue {
+  id: ID! title: String! body: String state: IssueState
+  author: User repository: Repository comments: [Comment!] labels: [Label!]
+}
+input UpdateIssueInput { id: ID! title: String }
+type UpdateIssuePayload { issue: Issue }
+type Mutation {
+  updateIssue(input: UpdateIssueInput!): UpdateIssuePayload
+  closeIssue(issueId: ID!): Issue
+}
+";
+
+/// Serves [`PAYLOADS`] on a session holding user U_1, repository R_1 and their
+/// issue I_1 with comment C_1, the model answering `script`.
+async fn serve_payloads(script: Vec<Value>) -> String {
+    let state = Arc::new(MemoryStore::new(Duration::from_secs(3600)));
+    let key = mb_state::SessionKey {
+        workspace: "default".into(),
+        mock: "gh".into(),
+        session: "s1".into(),
+    };
+    let user =
+        json!({"__typename": "User", "id": "U_1", "login": "octocat", "name": "The Octocat"});
+    let repo = json!({"__typename": "Repository", "id": "R_1", "name": "hello",
+        "description": "Seeded description"});
+    let comment = json!({"__typename": "Comment", "id": "C_1", "body": "Seeded comment"});
+    let label = json!({"__typename": "Label", "id": "LB_1", "name": "bug"});
+    let record = |t: &str, id: &str, data: &Value| mb_state::StoredResource {
+        resource_type: t.into(),
+        id: id.into(),
+        data: data.clone(),
+    };
+    let issue = json!({"__typename": "Issue", "id": "I_1", "title": "Old", "body": "Seeded body",
+        "state": "OPEN", "author": user, "repository": repo, "comments": [comment], "labels": [label]});
+    mb_state::StateStore::seed(
+        state.as_ref(),
+        &key,
+        vec![
+            record("user", "U_1", &user),
+            record("repository", "R_1", &repo),
+            record("comment", "C_1", &comment),
+            record("label", "LB_1", &label),
+            record("issue", "I_1", &issue),
+        ],
+    )
+    .await
+    .unwrap();
+    let mut script = script;
+    // Should a read below generate, it would say so.
+    script.extend([
+        json!({"__typename": "Issue", "id": "I_x", "title": "Generated"}),
+        json!({"__typename": "User", "id": "U_x", "login": "x", "name": "Generated"}),
+        json!({"__typename": "Repository", "id": "R_x", "name": "x", "description": "Generated"}),
+    ]);
+    serve_on(PAYLOADS, script, state).await
+}
+
+/// The model's restatement of the held issue's author and repository.
+fn made_up_mentions() -> (Value, Value) {
+    (
+        json!({"__typename": "User", "id": "U_1", "login": "octocat", "name": "Made up"}),
+        json!({"__typename": "Repository", "id": "R_1", "name": "hello",
+            "description": "Made-up description"}),
+    )
+}
+
+/// The held author and repository read back as held, alone and through the issue.
+async fn assert_mentions_held(base: &str) {
+    let issue = gql(
+        base,
+        r#"{ issue(id: "I_1") { author { name } repository { description } } }"#,
+    )
+    .await;
+    assert_eq!(issue["issue"]["author"]["name"], "The Octocat", "{issue}");
+    assert_eq!(
+        issue["issue"]["repository"]["description"], "Seeded description",
+        "{issue}"
+    );
+    let user = gql(base, r#"{ user(login: "octocat") { id name } }"#).await;
+    assert_eq!(user["user"]["name"], "The Octocat", "{user}");
+    let repo = gql(
+        base,
+        r#"{ repository(owner: "octocat", name: "hello") { id description } }"#,
+    )
+    .await;
+    assert_eq!(
+        repo["repository"]["description"], "Seeded description",
+        "{repo}"
+    );
+}
+
+#[tokio::test]
+async fn a_mutation_payload_embedding_held_records_keeps_their_held_members() {
+    let (author, repository) = made_up_mentions();
+    // The model's payload restates the held issue, its author and its repository
+    // with members of its own.
+    let base = serve_payloads(vec![json!({"__typename": "UpdateIssuePayload",
+        "issue": {"__typename": "Issue", "id": "I_1", "title": "New", "body": "Made-up body",
+            "author": author, "repository": repository,
+            "labels": [{"__typename": "Label", "id": "LB_1", "name": "Made-up label"}]}})])
+    .await;
+    gql(
+        &base,
+        r#"mutation { updateIssue(input: {id: "I_1", title: "New"}) { issue { id title body
+            author { id login name } repository { id name description } labels { id name } } } }"#,
+    )
+    .await;
+    // What the input sets changes; nothing else the session holds does, the
+    // records in the issue's lists included.
+    let issue = gql(
+        &base,
+        r#"{ issue(id: "I_1") { title body labels { name } } }"#,
+    )
+    .await;
+    assert_eq!(issue["issue"]["labels"][0]["name"], "bug", "{issue}");
+    assert_eq!(issue["issue"]["title"], "New", "{issue}");
+    assert_eq!(issue["issue"]["body"], "Seeded body", "{issue}");
+    assert_mentions_held(&base).await;
+}
+
+#[tokio::test]
+async fn an_action_answering_its_record_writes_it_and_leaves_its_mentions_held() {
+    let (author, repository) = made_up_mentions();
+    // An action returning its record itself, not a payload: the record and the
+    // items of its lists are what it writes; its author and repository are mentions.
+    let base = serve_payloads(vec![
+        json!({"__typename": "Issue", "id": "I_1", "title": "Old",
+        "state": "CLOSED", "author": author, "repository": repository,
+        "comments": [{"__typename": "Comment", "id": "C_1", "body": "Closing note"}]}),
+    ])
+    .await;
+    gql(
+        &base,
+        r#"mutation { closeIssue(issueId: "I_1") { id title state comments { id body }
+            author { id login name } repository { id name description } } }"#,
+    )
+    .await;
+    let issue = gql(
+        &base,
+        r#"{ issue(id: "I_1") { state comments { id body } } }"#,
+    )
+    .await;
+    assert_eq!(issue["issue"]["state"], "CLOSED", "{issue}");
+    assert_eq!(
+        issue["issue"]["comments"][0]["body"], "Closing note",
+        "{issue}"
+    );
+    assert_mentions_held(&base).await;
+}
