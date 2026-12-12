@@ -431,3 +431,164 @@ async fn a_foreign_proxy_on_the_proxy_port_is_never_handed_out() {
         "{stderr}"
     );
 }
+
+/// A config with no mocks, run against the server it starts (which then serves none):
+/// `run` and `verify --run` refuse before the command runs, naming the config, and
+/// exit non-zero, since the proxy would send every call to the real hosts. With
+/// `proxy.unmapped: block`, nothing goes out, and the command runs.
+#[test]
+fn a_config_with_no_mocks_runs_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("ran");
+    let command = format!("touch {}", marker.display());
+    for verify in [false, true] {
+        let out = on_free_ports(|| {
+            let admin = free_port();
+            std::fs::write(
+                dir.path().join("mockingbird.yaml"),
+                format!(
+                    "storage:\n  url: \"sqlite::memory:\"\nserver:\n  port: {}\n  admin_port: {admin}\n  grpc_port: {}\nproxy:\n  port: {}\n",
+                    free_port(),
+                    free_port(),
+                    free_port()
+                ),
+            )
+            .unwrap();
+            let mut cmd = assert_cmd::Command::cargo_bin("mockingbird").unwrap();
+            cmd.current_dir(dir.path())
+                .env("MB_CA_DIR", dir.path().join("ca"))
+                .env_remove("HTTPS_PROXY")
+                .env_remove("HTTP_PROXY")
+                .env_remove("https_proxy")
+                .env_remove("http_proxy")
+                .timeout(std::time::Duration::from_secs(90));
+            if verify {
+                cmd.args(["verify", "--offline", "--state-dir"])
+                    .arg(dir.path().join("state"))
+                    .args(["--run", &command]);
+            } else {
+                cmd.args(["run", "--offline", "--state-dir"])
+                    .arg(dir.path().join("state"))
+                    .args(["--", "sh", "-c", &command]);
+            }
+            let out = cmd.output().unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            if port_was_busy(&stderr) {
+                return Err(stderr);
+            }
+            Ok((out, admin))
+        });
+        let (out, admin) = out;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_ne!(out.status.code(), Some(0), "verify={verify}: {stderr}");
+        assert!(
+            stderr.contains("mockingbird.yaml defines no mocks"),
+            "verify={verify}: {stderr}"
+        );
+        assert!(!marker.exists(), "verify={verify}: the command ran");
+        assert!(
+            !admin_answers(admin),
+            "verify={verify}: the server is stopped"
+        );
+    }
+
+    let (out, _) = on_free_ports(|| {
+        let admin = free_port();
+        std::fs::write(
+            dir.path().join("mockingbird.yaml"),
+            format!(
+                "storage:\n  url: \"sqlite::memory:\"\nserver:\n  port: {}\n  admin_port: {admin}\n  grpc_port: {}\nproxy:\n  port: {}\n  unmapped: block\n",
+                free_port(),
+                free_port(),
+                free_port()
+            ),
+        )
+        .unwrap();
+        let out = run(dir.path(), &["sh", "-c", &command]);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        if port_was_busy(&stderr) {
+            return Err(stderr);
+        }
+        Ok((out, admin))
+    });
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(marker.exists(), "unmapped: block runs the command");
+}
+
+/// A config with no mocks, run against a server that serves one imported through the
+/// Admin API: the command runs.
+#[test]
+fn a_mock_imported_through_the_api_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("ran");
+    let state = dir.path().join("state");
+    let mb = |args: &[&str]| {
+        assert_cmd::Command::cargo_bin("mockingbird")
+            .unwrap()
+            .current_dir(dir.path())
+            .env("MB_CA_DIR", dir.path().join("ca"))
+            .env("MB_STATE_DIR", &state)
+            .env_remove("HTTPS_PROXY")
+            .env_remove("HTTP_PROXY")
+            .env_remove("https_proxy")
+            .env_remove("http_proxy")
+            .args(args)
+            .timeout(std::time::Duration::from_secs(90))
+            .output()
+            .unwrap()
+    };
+    let admin = on_free_ports(|| {
+        let admin = free_port();
+        std::fs::write(
+            dir.path().join("mockingbird.yaml"),
+            format!(
+                "storage:\n  url: \"sqlite::memory:\"\nserver:\n  port: {}\n  admin_port: {admin}\n  grpc_port: {}\nproxy:\n  port: {}\n",
+                free_port(),
+                free_port(),
+                free_port()
+            ),
+        )
+        .unwrap();
+        let out = mb(&["server", "start", "--offline", "-c", "mockingbird.yaml"]);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        if port_was_busy(&stderr) || !out.status.success() {
+            return Err(stderr);
+        }
+        Ok(admin)
+    });
+    let admin_url = format!("http://127.0.0.1:{admin}");
+    let fixture = fixture("openapi/orders-3.0.yaml");
+    let out = mb(&[
+        "import",
+        "--admin-url",
+        &admin_url,
+        "--as",
+        "orders",
+        fixture.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let command = format!("touch {}", marker.display());
+    let out = run(dir.path(), &["sh", "-c", &command]);
+    let stopped = mb(&["server", "stop"]);
+    assert!(
+        stopped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(marker.exists(), "the command ran");
+}

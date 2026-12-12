@@ -566,6 +566,44 @@ pub async fn claimed_hosts(
     hosts
 }
 
+/// How many mocks the server at `admin_url` serves, in every workspace the caller
+/// sees; `None` when the workspaces or a workspace's mocks cannot be listed (an
+/// Admin API that needs a token the caller lacks), so nothing is concluded.
+pub async fn served_mock_count(admin_url: &str, token: Option<&str>) -> Option<usize> {
+    let listed = client::api(
+        admin_url,
+        token,
+        None,
+        Method::GET,
+        &["workspaces"],
+        &[],
+        None,
+    )
+    .await
+    .ok()??;
+    let workspaces: Vec<String> = listed
+        .as_array()?
+        .iter()
+        .filter_map(|w| w["name"].as_str().map(str::to_owned))
+        .collect();
+    let mut count = 0;
+    for ws in &workspaces {
+        let mocks = client::api(
+            admin_url,
+            token,
+            Some(ws),
+            Method::GET,
+            &["mocks"],
+            &[],
+            None,
+        )
+        .await
+        .ok()??;
+        count += mocks.as_array()?.len();
+    }
+    Some(count)
+}
+
 /// The hosts the proxy of the server at `admin_url` blocked since it
 /// started and no mock claims now, and their `next_steps`
 /// ([`blocked_host_steps`], [`claimed_hosts`]).
