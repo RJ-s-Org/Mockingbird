@@ -1158,8 +1158,9 @@ async fn settled(
 
 /// After a call answered (2xx): a parent written or generated stores its embedded
 /// children, and `body` (its answer's record, when it is the record) draws its embeds
-/// from the held children; a child written, generated or completed is added to its held
-/// parent's embed (a deleted one leaves it). `filler_made`: the faker made the answer,
+/// from the held children (a parent not held too, though nothing of it is stored); a
+/// child written, generated or completed is added to its held parent's embed (a deleted
+/// one leaves it). `filler_made`: the faker made the answer,
 /// so the children a read's embeds list are filler (not a write's: its request's are
 /// real).
 pub(super) async fn after_answer(
@@ -1202,6 +1203,13 @@ pub(super) async fn after_answer(
             Some(id) => state.get(&plan.session, t, id).await,
             None => None,
         };
+        // A parent the session does not hold (an answer not stored, as a faker's a
+        // retry may replace): its embeds still list the children held under it.
+        if let (Some(id), None, Some(Value::Object(answer))) = (&id, &held, body.as_deref_mut())
+            && answer.get(field).and_then(id_string).as_deref() == Some(id.as_str())
+        {
+            unheld(state, (plan, call), (t, id), answer, &parents).await;
+        }
         if let (Some(id), Some(held)) = (id, held) {
             let filler_made = filler_made && op.kind == OperationKind::Query;
             let synced = sync(state, (plan, call), held, (true, filler_made)).await;
@@ -1247,6 +1255,42 @@ pub(super) async fn after_answer(
             rt.filler_children().backed(&note);
         }
         sync(state, (plan, call), parent, (!delete, false)).await;
+    }
+}
+
+/// `answer`, the record of parent `id` of type `t` the session does not hold, with each
+/// of `parents`' embeds it answers drawn from the children held under it (as [`sync`]
+/// draws a held parent's), where it has any: what the answer listed of its own is left
+/// out, so it neither omits nor contradicts a held child. Nothing is stored.
+async fn unheld(
+    state: &mut StateAccess<'_>,
+    (plan, call): (&CallPlan<'_>, &OperationCall),
+    (t, id): (&str, &str),
+    answer: &mut Map<String, Value>,
+    parents: &[Embed],
+) {
+    let s = &plan.session;
+    let mut parent = StoredResource {
+        resource_type: t.to_string(),
+        id: id.to_string(),
+        data: Value::Object(answer.clone()),
+    };
+    for embed in parents.iter().filter(|e| answer.contains_key(&e.member)) {
+        let values = match embed.link {
+            Link::Scoped => match scope_values(state.rt, embed, plan.op, call) {
+                Some(values) => Some(values),
+                None => continue,
+            },
+            Link::Member(_) => None,
+        };
+        let held = held_children(state, s, embed, &parent, values.as_deref()).await;
+        if held.is_empty() {
+            continue;
+        }
+        parent.data = drawn(embed, &parent, values.as_deref(), &held);
+    }
+    if let Value::Object(drawn) = parent.data {
+        *answer = drawn;
     }
 }
 
