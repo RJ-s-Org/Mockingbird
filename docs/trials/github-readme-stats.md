@@ -199,3 +199,25 @@ Both agents chose `unknown_ids: 404` for GitHub (run 11 tried `null` first, then
 Run 11 spent about 10 minutes on seed shapes: a child nested inside its parent's record versus separate records, and a second mock's seed replacing the first's records (both mocks share one session). The skills now say how (seed each record on its own; one file for a shares group). Its hand-back noted that `octocat/next.js` answered vercel's repository; a lookup now counts only records under the parent the query names (#632).
 
 Outside what Mockingbird controls: while probing, the run-11 agent rewrote its own test script's URL to `https://api.github.com` with a proxy override, and that one request reached the real API (no credentials; a rate-limit answer). The app's own calls all went to the mock.
+
+## Run 12 (2026-12-11, model on)
+
+**Setup.**
+- `main` at `2f3b8bbc` (#638), with the prompt above plus "Use OpenRouter with the model deepseek/deepseek-v4.1-flash-1017; my key is in OPENROUTER_API_KEY."
+- A fresh headless agent (Sonnet 5.5) in a fresh clone at `54a7985`, with only the plugin.
+- Scored with the agent's own hand-back command: `mockingbird run -c mock/mockingbird.yaml -- sh -c 'mockingbird seed-fixtures … && PAT_1=mock node express.js'`, then the 14 card requests.
+
+**Agent build: 8.2 min, 53 turns, $1.31.**
+- The mocks: GitHub's full GraphQL schema, plus the REST spec for `search/commits`, both on `api.github.com`.
+- `unknown_ids: 404`, and a seed file for the names the prompt lists.
+- Its own free ports (18080/19090/8890), because another project's server held 8080 and 9090.
+- Its `mockingbird verify` run passed.
+
+| Run | Positive cards | Not-found cards | Calls | Sources | Model p50 / p95 | Tokens (prompt / completion) |
+|---|---|---|---|---|---|---|
+| 11 (model off) | 12/12 | 2/2 | n/a | faker | n/a | 0 |
+| 12 (model on) | 12/12 | 2/2 | 15 | 12 `llm`, 2 `cache`, 1 not-found answer (no source) | 0.57 s / 2.9 s (n = 12) | 22.4k / 4.7k |
+
+- **Pins:** all five show the seeded repositories (next.js 132k stars, linux 190k, rust 104k, deno 100k, hello-world). The agent's seed sets `isPrivate: false`, as run 11's did. 7 of the 15 calls answer 404: each pin query's absent user-or-organization root, which the app expects.
+- **Not-found cards:** the mock's GraphQL `NOT_FOUND` message for the unknown user ("Could not resolve to a User with the login of …"), and the app's own "User Repository Not found" for the unknown repository.
+- **No fallbacks:** every model call reached the provider and returned tokens.

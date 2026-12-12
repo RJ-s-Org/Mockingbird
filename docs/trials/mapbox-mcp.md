@@ -182,3 +182,25 @@ The binary and plugin were `main` at `e3604a9c`, which includes #557 and #559. T
 | 5 | Model latency | ✓ p50 1.5 s, max 4.4 s (n = 10). Not rare: 10 of 15 calls reach the model. |
 | 6 | Spend | ✓ 26.6k prompt / 5.0k completion tokens, well under $0.05 at the listed `-1017` price |
 | 7 | Errors | Partly, as in run 1. An unknown place id gets an invented 200 record. |
+
+## Run 5 (2026-12-11, model on)
+
+**Setup.**
+- `main` at `2f3b8bbc`, with the prompt "mock the Mapbox API for this app. Use OpenRouter with the model deepseek/deepseek-v4.1-flash-1017; my key is in OPENROUTER_API_KEY."
+- A fresh headless agent (Sonnet 5.5) in a fresh clone at `b03c3e4`, with only the plugin.
+- Scored with 12 checks: 11 tools, and details for a search result's id, each passing unless the tool reports an error. These are the checks the orchestrating session scored a model-off build with on 2026-11-12 (12/12); that run isn't written up here. They ran under the agent's own hand-back, `mockingbird server start -c mockingbird.yaml --proxy` and `mockingbird run -c mockingbird.yaml -- <command>`.
+
+**Agent build: 8.4 min, 47 turns, $1.30.**
+- It wrote a 14-operation contract by hand.
+- It ran every Mapbox-backed tool itself, saw `Name: undefined`, and gave `/places/v1/details/retrieve` the flat Place shape the app reads. No tool printed an output-schema warning, so run 4's F4 (details, reverse geocoding, matrix and optimization) doesn't recur.
+- `verify_run` reported no failures.
+
+| Run | Checks | Output-schema warnings | Calls | Sources | Model p50 / p95 | Tokens (prompt / completion) |
+|---|---|---|---|---|---|---|
+| 5 (model on) | 12/12 | 0 | 12 | 11 `llm` (one is the static image, F5), 1 `state` | p50 0.73 s, max 3.4 s (n = 10) | 11.8k / 3.9k |
+
+**F6 (engine, open): a generated list answer can reuse a held record's id with other members.**
+- Details for the search result's id was answered from state with a different place: "Marina View Medical Centre" instead of "Bluebird Coffee Roasters". A record was already held under that id; where it came from isn't in the request log (it predates the agent's server log or came from its stored state).
+- The search answer used a placeholder-looking id, base64 of `urn:mbxpoi:1234567890`.
+- The search has no world identity (`no_identity`), so the engine can't tie its items to the held Place.
+- This is the REST-list counterpart of #638's GraphQL fix: a mention of a held record should take that record's members. The check passes either way, because it counts only that the tool doesn't report an error.
