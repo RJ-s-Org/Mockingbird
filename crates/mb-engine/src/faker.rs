@@ -83,14 +83,14 @@ pub struct FakerHints {
     /// REST body's `last_payment_error` or `parent` repository is.
     pub objects: bool,
     /// Member name to the values (an array) the answer's own examples give that
-    /// member: an enum member of that name draws one of them while one is among its
-    /// values. Set for a success answer, from its operation's 2xx examples.
-    pub prefer: Map<String, Value>,
+    /// member: an enum member of that name (drawn by its declared type) draws one of
+    /// them while one is among its values. Set for a success answer, from its operation's 2xx examples.
+    pub prefer: std::sync::Arc<Map<String, Value>>,
     /// Member name to the values (an array) the contract ties to errors for that
     /// member: an enum member of that name draws another of its values while one is
     /// left. Set for a success answer, from the non-2xx responses' schemas and
     /// examples.
-    pub avoid: Map<String, Value>,
+    pub avoid: std::sync::Arc<Map<String, Value>>,
 }
 
 impl FakerHints {
@@ -116,8 +116,8 @@ impl FakerHints {
         Self {
             echoes,
             objects: op.protocol == mb_mcm::Protocol::Graphql,
-            prefer: Map::new(),
-            avoid: Map::new(),
+            prefer: std::sync::Arc::default(),
+            avoid: std::sync::Arc::default(),
         }
     }
 }
@@ -596,7 +596,13 @@ impl Faker {
             .copied()
             .filter(|o| !avoided.contains(o))
             .collect();
-        let pool = if kept.is_empty() { options } else { &kept };
+        // A nullable enum's `null` is no success value of its own: with every other
+        // value tied to errors, the draw is as before.
+        let pool = if kept.iter().all(|o| o.is_null()) {
+            options
+        } else {
+            &kept
+        };
         pool[rng.random_range(0..pool.len())].clone()
     }
 }

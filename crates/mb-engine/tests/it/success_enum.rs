@@ -43,6 +43,12 @@ fn ctx() -> GenerationContext<'static> {
 /// does. `success` is extra keywords of the `200`'s body schema (an example), `error`
 /// the `422`'s body schema, `other` the schema of a `400` of another operation.
 fn contract(success: &str, error: &str, other: &str) -> Bundle {
+    contract_at(success, error, other, "\"400\"")
+}
+
+/// [`contract`], with the other operation's error response at `other_status` (a
+/// status, or `default`).
+fn contract_at(success: &str, error: &str, other: &str, other_status: &str) -> Bundle {
     let src = format!(
         r##"
 openapi: 3.0.3
@@ -75,7 +81,7 @@ paths:
       operationId: status
       responses:
         "200": {{description: OK, content: {{application/json: {{schema: {{type: object, properties: {{ok: {{type: boolean}}}}}}}}}}}}
-        "400":
+        {other_status}:
           description: Bad
           content: {{application/json: {{schema: {other}}}}}
 "##
@@ -156,6 +162,53 @@ fn a_resource_an_error_embeds_is_not_an_error() {
         "",
         PLAIN_ERROR,
         "{type: object, properties: {error: {type: object, properties: {trip: {type: object, properties: {code: {type: string, enum: [NoRoute, NoSegment, InvalidInput]}}}}}}}",
+    );
+    let codes = codes(&bundle);
+    assert!(codes.len() > 2, "{codes:?}");
+}
+
+#[test]
+fn values_an_error_envelope_lists_are_not_drawn() {
+    for error in [
+        "{type: object, properties: {error: {type: object, properties: {code: {type: string, enum: [NoRoute, NoSegment, InvalidInput]}}}}}",
+        "{type: object, properties: {errors: {type: array, items: {type: object, properties: {code: {allOf: [{type: string, enum: [NoRoute, NoSegment, InvalidInput]}], description: Why.}}}}}}",
+    ] {
+        let bundle = contract("", error, PLAIN_ERROR);
+        assert_eq!(
+            codes(&bundle),
+            BTreeSet::from(["Fine".to_owned()]),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_default_response_beside_a_success_is_an_error() {
+    let bundle = contract_at(
+        "",
+        PLAIN_ERROR,
+        "{type: object, properties: {code: {type: string, enum: [NoRoute, NoSegment, InvalidInput]}}}",
+        "default",
+    );
+    assert_eq!(codes(&bundle), BTreeSet::from(["Fine".to_owned()]));
+}
+
+#[test]
+fn the_success_example_wins_over_an_error_listing_its_value() {
+    let bundle = contract(
+        ", example: {code: NoSegment}",
+        "{type: object, properties: {code: {type: string, enum: [NoRoute, NoSegment, InvalidInput]}}}",
+        PLAIN_ERROR,
+    );
+    assert_eq!(codes(&bundle), BTreeSet::from(["NoSegment".to_owned()]));
+}
+
+#[test]
+fn with_every_value_tied_to_errors_every_value_is_still_drawn() {
+    let bundle = contract(
+        "",
+        "{type: object, properties: {code: {type: string, enum: [Fine, NoRoute, NoSegment, InvalidInput]}}}",
+        PLAIN_ERROR,
     );
     let codes = codes(&bundle);
     assert!(codes.len() > 2, "{codes:?}");

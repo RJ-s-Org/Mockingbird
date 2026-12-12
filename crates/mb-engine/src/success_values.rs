@@ -6,6 +6,8 @@
 //! code inside a success.
 
 use mb_mcm::{Bundle, Operation, StatusSelector};
+use std::collections::HashSet;
+
 use serde_json::{Map, Value};
 
 /// How deep a schema is walked (nested members, `allOf` parts, definitions).
@@ -16,47 +18,41 @@ const MAX_DEPTH: usize = 12;
 /// a resource an error embeds (an error's `payment_intent` and its `status`).
 const ERROR_LEVELS: usize = 2;
 
-/// The `prefer` and `avoid` hints of a success answer of `op` (see
-/// [`crate::FakerHints`]).
-#[derive(Debug, Default)]
-pub(crate) struct SuccessValues {
-    pub(crate) prefer: Map<String, Value>,
-    pub(crate) avoid: Map<String, Value>,
+/// `prefer`: the scalar values `op`'s 2xx responses' examples (of the body and of its
+/// members) give each member.
+pub(crate) fn prefer(bundle: &Bundle, op: &Operation) -> Map<String, Value> {
+    let mut out = Map::new();
+    for variant in &op.outputs {
+        if let (StatusSelector::Code(200..=299), Some(schema)) = (&variant.status, &variant.schema)
+        {
+            Walk::new(bundle, false, MAX_DEPTH).schema(schema, &mut out, 0, 0);
+        }
+    }
+    out
 }
 
-impl SuccessValues {
-    /// `prefer`: the scalar values `op`'s 2xx responses' examples (of the body and of
-    /// its members) give each member. `avoid`: the enum, `const` and example values
-    /// each member of the first [`ERROR_LEVELS`] object levels has in the 4xx and 5xx
-    /// responses of `op` and of every other operation of `bundle` (a `default`
-    /// response counts as an error where a 2xx is declared).
-    pub(crate) fn of(bundle: &Bundle, op: &Operation) -> Self {
-        let mut prefer = Map::new();
+/// `avoid`: the enum, `const` and example values each member of the first
+/// [`ERROR_LEVELS`] object levels has in the 4xx and 5xx responses of every operation
+/// of `bundle` (a `default` response counts as an error where its operation declares
+/// a 2xx). The same for every operation, so built once per contract.
+pub(crate) fn avoid(bundle: &Bundle) -> Map<String, Value> {
+    let mut out = Map::new();
+    for op in &bundle.operations {
+        let has_success = op
+            .outputs
+            .iter()
+            .any(|v| matches!(v.status, StatusSelector::Code(200..=299)));
         for variant in &op.outputs {
-            if let (StatusSelector::Code(200..=299), Some(schema)) =
-                (&variant.status, &variant.schema)
-            {
-                Walk::new(bundle, false, MAX_DEPTH).schema(schema, &mut prefer, 0, 0);
+            let error = match variant.status {
+                StatusSelector::Code(c) => c >= 400,
+                StatusSelector::Default => has_success,
+            };
+            if let (true, Some(schema)) = (error, &variant.schema) {
+                Walk::new(bundle, true, ERROR_LEVELS).schema(schema, &mut out, 0, 0);
             }
         }
-        let mut avoid = Map::new();
-        for each in std::iter::once(op).chain(bundle.operations.iter().filter(|o| o.id != op.id)) {
-            let has_success = each
-                .outputs
-                .iter()
-                .any(|v| matches!(v.status, StatusSelector::Code(200..=299)));
-            for variant in &each.outputs {
-                let error = match variant.status {
-                    StatusSelector::Code(c) => c >= 400,
-                    StatusSelector::Default => has_success,
-                };
-                if let (true, Some(schema)) = (error, &variant.schema) {
-                    Walk::new(bundle, true, ERROR_LEVELS).schema(schema, &mut avoid, 0, 0);
-                }
-            }
-        }
-        Self { prefer, avoid }
     }
+    out
 }
 
 /// One walk over a schema, collecting member values.
@@ -66,8 +62,9 @@ struct Walk<'a> {
     with_enums: bool,
     /// The object levels whose members are collected.
     levels: usize,
-    /// Definitions entered on the way down (a cycle ends).
-    seen: Vec<String>,
+    /// Definitions already walked, with the level they were walked at: a definition
+    /// many members reference (an expandable resource) is walked once per level.
+    walked: HashSet<(String, usize)>,
 }
 
 impl<'a> Walk<'a> {
@@ -76,7 +73,7 @@ impl<'a> Walk<'a> {
             bundle,
             with_enums,
             levels,
-            seen: Vec::new(),
+            walked: HashSet::new(),
         }
     }
 
@@ -96,14 +93,12 @@ impl<'a> Walk<'a> {
             .get("$ref")
             .and_then(Value::as_str)
             .and_then(|r| r.strip_prefix("#/$defs/"))
-            && !self.seen.iter().any(|s| s == name)
+            && self.walked.insert((name.to_owned(), level))
         {
-            self.seen.push(name.to_owned());
             let target = self.bundle.resolve(schema);
             if !std::ptr::eq(target, schema) {
                 self.schema(target, out, level, depth + 1);
             }
-            self.seen.pop();
         }
         for key in ["allOf", "anyOf", "oneOf"] {
             for part in obj.get(key).and_then(Value::as_array).into_iter().flatten() {
@@ -112,12 +107,8 @@ impl<'a> Walk<'a> {
         }
         if let Some(props) = obj.get("properties").and_then(Value::as_object) {
             for (name, sub) in props {
-                let target = self.bundle.resolve(sub);
                 let mut values: Vec<&Value> = Vec::new();
-                for part in [sub, target] {
-                    let Some(part) = part.as_object() else {
-                        continue;
-                    };
+                for part in self.member_parts(sub) {
                     values.extend(examples(part).filter(|v| is_scalar(v)));
                     if self.with_enums {
                         values.extend(part.get("const").filter(|v| is_scalar(v)));
@@ -141,6 +132,27 @@ impl<'a> Walk<'a> {
                 self.schema(sub, out, level, depth + 1);
             }
         }
+    }
+
+    /// The schemas a member's own values are declared in: the member, what its `$ref`
+    /// names, and its `allOf` parts (`{allOf: [{$ref: ErrorCode}], description}`),
+    /// each followed.
+    fn member_parts<'v>(&self, sub: &'v Value) -> Vec<&'v Map<String, Value>>
+    where
+        'a: 'v,
+    {
+        let mut parts = vec![sub, self.bundle.resolve(sub)];
+        for part in [sub, self.bundle.resolve(sub)] {
+            for item in part
+                .get("allOf")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                parts.push(self.bundle.resolve(item));
+            }
+        }
+        parts.iter().filter_map(|p| p.as_object()).collect()
     }
 }
 
