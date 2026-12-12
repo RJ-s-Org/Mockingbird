@@ -1282,9 +1282,19 @@ pub(crate) async fn complete(
             .filter(|i| i.path_param.is_none())
             .and_then(|i| i.input_field.as_deref().filter(|f| *f != i.field))
             .zip(acted_on.as_deref());
-        let shown = reused_ids::remint(&mut state, session, rt, body, schema, (skip, named_by))
-            .instrument(state_span())
-            .await;
+        let infer =
+            matches!(op.kind, OperationKind::Query) && op.protocol != mb_mcm::Protocol::Graphql;
+        let shown = reused_ids::remint(
+            &mut state,
+            session,
+            rt,
+            body,
+            schema,
+            (skip, named_by),
+            infer,
+        )
+        .instrument(state_span())
+        .await;
         // A read's answer shows what the session holds of the records it nests. GraphQL
         // answers do in their own walk (see `graphql::nested`), by response key.
         if matches!(op.kind, OperationKind::Query) && op.protocol != mb_mcm::Protocol::Graphql {
