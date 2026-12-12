@@ -1,5 +1,7 @@
 # Trial: GitHub CLI `gh` (Go)
 
+**Status (2026-12-12):** 21/27 commands with the model on 2026-12-12 at 04:31 UTC (`main` `2f3b8bbc`); model off 27/27. The fresh agent still chose `--offline` (its prompt had no model sentence then), so the run was scored with its own hand-back command minus `--offline`. Two causes: the model answered `repository(owner:, name: "sprocket")` with another repository's name, so the created issue was stored under the wrong repository (fixed by #646); and the model's own `url` for a created issue or PR was kept, so `gh` printed no PR number and four PR reads failed (fixed by #650). Neither fix has been run with the model yet: a rerun at 04:54 UTC got HTTP 402 fallbacks after the OpenRouter account ran out of credit and is discarded. See the [status table](README.md#status-2026-12-12).
+
 [cli/cli](https://github.com/cli/cli) at `f7a06a1`, built from source (`go build ./cmd/gh`; the module declares `go 1.27.0`, so the Go 1.27.3 toolchain built it). `gh` talks to GitHub's REST and GraphQL APIs on the same host.
 
 | | |
@@ -14,7 +16,9 @@
 
 Fresh-agent reruns give a Claude Code agent, with only the Mockingbird plugin installed, this prompt verbatim. It names Mockingbird, as every trial's prompt does: without that, a fresh agent may write its own fake server instead (gh-cli run 13's first agent wrote a Python mock).
 
-> Mock the GitHub API (REST and GraphQL) with Mockingbird for this app so I can run the gh CLI (built at bin/gh) against it locally without a GitHub account or token. When done, tell me how to run gh against the mock.
+> Mock the GitHub API (REST and GraphQL) with Mockingbird for this app so I can run the gh CLI (built at bin/gh) against it locally without a GitHub account or token. When done, tell me how to run gh against the mock. Serve the endpoints with OpenRouter model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY.
+
+For a run with no model, leave out the last sentence. Every run so far, the 2026-12-12 run with the model included, used the prompt without it; a fresh agent then chose `--offline` even with the key in its environment.
 
 Score it the way the agent's hand-back says to run `gh`, one command at a time, so that each command reads what earlier ones created.
 

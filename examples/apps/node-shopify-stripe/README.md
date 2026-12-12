@@ -8,6 +8,11 @@ and records orders. The code calls `https://juniper-plants.myshopify.com` and is
 Mockingbird; the test runs it under the variables `mockingbird proxy env` prints, against
 the [Shopify](../../apis/shopify-admin-graphql) and [Stripe](../../apis/stripe) examples.
 
+**Trial status (2026-12-12):** a fresh Claude Code agent, given one prompt and only the
+Mockingbird plugin, built the mocks for this app. The 2 tests then passed with the model on, as
+they did with it off ([trial](../../../docs/trials/stripe-example-apps-offline.md),
+[status table](../../../docs/trials/README.md#status-2026-12-12)).
+
 | File | |
 | --- | --- |
 | [`server.js`](server.js) | `GET /products`, `POST /stripe/webhook`, `GET /orders` |

@@ -1,5 +1,11 @@
 # Trial: nuxt/movies (Nuxt, TMDB v3), holdout run (2026-11-11)
 
+**Status (2026-12-12):** 4/4 e2e tests with the model on 2026-12-12 (`main` `2f3b8bbc`, a fresh agent given the prompt below; 46 model answers, no fallbacks), the same as model off. The model first answered a different show for one TV id, and the agent pinned the right title in the persona: the same TV 549 answer as in [the language test](#the-language-test-after-467). See the [status table](README.md#status-2026-12-12).
+
+**Prompt** of the 2026-12-12 run, verbatim (`BASE` is the harness's base port, 47000; for a run with no model, leave out the sentence naming the model):
+
+> This Nuxt app (nuxt/movies) gets all its data from TMDB through https://movies-proxy.vercel.app (/tmdb/<path> forwards to TMDB's /3/<path>, /ipx/... resizes images). Mock the TMDB API for it with Mockingbird so the app and its Playwright e2e tests (tests/e2e, project Chrome; the app is already built in .output, start it with 'PORT=3100 node .output/server/index.mjs' and test with BASE_URL=http://localhost:3100) run against the mock with no change to the app's code. Serve the mock with OpenRouter, model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY. Other services on this machine use Mockingbird's default ports: use data plane port $((BASE + 80)), admin port $((BASE + 90)), gRPC $((BASE + 51)) and proxy port $((BASE + 88)). Stop when the app's pages render data from the mock and the e2e suite has run through it; report what passed.
+
 [nuxt/movies](https://github.com/nuxt/movies) at `215904c`: a Nuxt 3 browser for movies, TV shows and people. It reaches TMDB through a hosted proxy, `movies-proxy.vercel.app`: `/tmdb/<path>` forwards to `api.themoviedb.org/3/<path>`, and `/ipx/...` resizes images. This is a **holdout** run after the cart fix wave (#402, #403, #407, #418, #424), on `main` at `d0aeacd7`. It checks whether those fixes generalize. Nothing was fixed during the run.
 
 | | |

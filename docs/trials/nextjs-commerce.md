@@ -1,5 +1,11 @@
 # Trial: Next.js Commerce (Next.js, Shopify Storefront GraphQL)
 
+**Status (2026-12-12):** With the model on 2026-12-12 (`main` `2f3b8bbc`, a fresh agent given the prompt below), 3 of 4 flows passed `verify` before the OpenRouter account ran out of credit at 04:43 UTC: home 25/25, search and collections 23/23, product pages 21/21. Model off: 4/4. **The cart flow is unverified with the model**: one run passed its 29 browser checks but failed `verify` on a `productRecommendations` call answered by the faker after an HTTP 402, and later runs could not reach the model. Nothing has rerun the cart since #647 changed how a mutation's payload keeps held records. See the [status table](README.md#status-2026-12-12).
+
+**Prompt** of the 2026-12-12 run, verbatim (`BASE` is the harness's base port; for a run with no model, leave out the sentence naming the model):
+
+> Mock the Shopify Storefront API for this Next.js commerce app (vercel/commerce; the store domain and token are in .env.local) with Mockingbird, so the app builds and its storefront works against the mock with no change to its code: home page, search and collections, product pages, and the cart (add, change quantity, remove). Serve the endpoints with OpenRouter deepseek/deepseek-v4.1-flash-1017 (the key is in OPENROUTER_API_KEY). Other services on this machine use Mockingbird's default ports: use data plane port $((BASE + 80)), admin port $((BASE + 90)), gRPC $((BASE + 51)), proxy port $((BASE + 88)), and run the app on port 3200. Stop when you have checked those flows in the running app; report what works.
+
 [vercel/commerce](https://github.com/vercel/commerce) at `f7521d5`: Vercel's storefront template (Next.js 15 canary with partial prerendering, React 19, about 13k stars). Every page reads Shopify's Storefront API; the cart is a cookie holding a Shopify cart id.
 
 | | |

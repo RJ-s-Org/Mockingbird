@@ -1,5 +1,11 @@
 # Trial: Mapbox MCP server (TypeScript, Mapbox APIs), holdout run (2026-11-11)
 
+**Status (2026-12-12):** 12/12 checks with the model on 2026-12-12 at 04:38 UTC ([run 5](#run-5-2026-12-12-model-on)), the same as model off. See the [status table](README.md#status-2026-12-12).
+
+**Prompt for later runs** (run 5 worded the model sentence "Use OpenRouter with the model …; my key is in OPENROUTER_API_KEY."; for a run with no model, leave out the second sentence):
+
+> mock the Mapbox API for this app. Serve the endpoints with OpenRouter model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY.
+
 [mapbox/mcp-server](https://github.com/mapbox/mcp-server) at `b03c3e4` is Mapbox's own MCP server. Its tools call Mapbox's search, geocoding, directions, matrix, isochrone, map matching, optimization, static images and tokens APIs, through `fetch` against `MAPBOX_API_ENDPOINT` (default `https://api.mapbox.com/`).
 
 This is a **holdout** run on `main` at `0d591b1b`. It was the first trial on a maps API, and the first in which the mock was built the way the README tells a user to: a fresh Claude Code with the Mockingbird plugin, given one prompt.
@@ -183,7 +189,7 @@ The binary and plugin were `main` at `e3604a9c`, which includes #557 and #559. T
 | 6 | Spend | ✓ 26.6k prompt / 5.0k completion tokens, well under $0.05 at the listed `-1017` price |
 | 7 | Errors | Partly, as in run 1. An unknown place id gets an invented 200 record. |
 
-## Run 5 (2026-12-11, model on)
+## Run 5 (2026-12-12, model on)
 
 **Setup.**
 - `main` at `2f3b8bbc`, with the prompt "mock the Mapbox API for this app. Use OpenRouter with the model deepseek/deepseek-v4.1-flash-1017; my key is in OPENROUTER_API_KEY."

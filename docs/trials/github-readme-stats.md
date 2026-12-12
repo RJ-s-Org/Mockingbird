@@ -1,5 +1,7 @@
 # Trial: github-readme-stats (Node, GitHub GraphQL), holdout runs (2026-11-11)
 
+**Status (2026-12-12):** 14/14 cards with the model on 2026-12-12 at 04:37 UTC ([run 12](#run-12-2026-12-12-model-on)), the same as model off. See the [status table](README.md#status-2026-12-12).
+
 [anuraghazra/github-readme-stats](https://github.com/anuraghazra/github-readme-stats) at `54a7985` is an Express app that renders SVG cards (stats, top languages, repository pins, gists) from GitHub's GraphQL API, plus REST `search/commits` for `include_all_commits`. This is a **holdout** run on `main` at `d6e7a49f`, after record pools (#416). The mock was built by the user's agent from one prompt.
 
 | | |
@@ -181,9 +183,9 @@ Model-off runs 3–9 (main `95979a49` to `404d8240`) scored 12/14 every time. Ea
 
 Not-found handling is part of what this app does, so later runs ask for it in the prompt:
 
-> I want to run this app (github-readme-stats) locally and render its cards without a GitHub token. Mock the GitHub API it calls (GraphQL and REST) with Mockingbird. Don't edit the app's source. I show cards for octocat, gaearon, torvalds, octocat/hello-world, vercel/next.js, rust-lang/rust, torvalds/linux, denoland/deno and gist bbfce31e0217a3689c8d961a356cb10d; those exist. Unknown users and repositories should get the app's not-found cards, as they would against the real API. When it works, tell me the exact command to run the app against the mock.
+> I want to run this app (github-readme-stats) locally and render its cards without a GitHub token. Mock the GitHub API it calls (GraphQL and REST) with Mockingbird. Don't edit the app's source. I show cards for octocat, gaearon, torvalds, octocat/hello-world, vercel/next.js, rust-lang/rust, torvalds/linux, denoland/deno and gist bbfce31e0217a3689c8d961a356cb10d; those exist. Unknown users and repositories should get the app's not-found cards, as they would against the real API. When it works, tell me the exact command to run the app against the mock. Serve the endpoints with OpenRouter model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY.
 
-Add the model sentence (`Use OpenRouter with the model …; my key is in OPENROUTER_API_KEY.`) for runs with the model. In-scope flows are the 12 positive cards plus the unknown-user and unknown-repository cards. Run 10 (main `a863a40d`, prompt without names) got both not-found cards right under `unknown_ids: 404` but seeded only its own test names, so 8 positive cards for real names showed not-found: the prompt now names what exists, as a user showing their own cards would.
+For a run with no model, leave out the last sentence. Run 12 used the same sentence in other words ("Use OpenRouter with the model deepseek/deepseek-v4.1-flash-1017; my key is in OPENROUTER_API_KEY."). In-scope flows are the 12 positive cards plus the unknown-user and unknown-repository cards. Run 10 (main `a863a40d`, prompt without names) got both not-found cards right under `unknown_ids: 404` but seeded only its own test names, so 8 positive cards for real names showed not-found: the prompt now names what exists, as a user showing their own cards would.
 
 ## Runs 10 and 11 (2026-11-13, model off)
 
@@ -200,10 +202,10 @@ Run 11 spent about 10 minutes on seed shapes: a child nested inside its parent's
 
 Outside what Mockingbird controls: while probing, the run-11 agent rewrote its own test script's URL to `https://api.github.com` with a proxy override, and that one request reached the real API (no credentials; a rate-limit answer). The app's own calls all went to the mock.
 
-## Run 12 (2026-12-11, model on)
+## Run 12 (2026-12-12, model on)
 
 **Setup.**
-- `main` at `2f3b8bbc` (#638), with the prompt above plus "Use OpenRouter with the model deepseek/deepseek-v4.1-flash-1017; my key is in OPENROUTER_API_KEY."
+- `main` at `2f3b8bbc` (#638), with the prompt above, its model sentence worded "Use OpenRouter with the model deepseek/deepseek-v4.1-flash-1017; my key is in OPENROUTER_API_KEY."
 - A fresh headless agent (Sonnet 5.5) in a fresh clone at `54a7985`, with only the plugin.
 - Scored with the agent's own hand-back command: `mockingbird run -c mock/mockingbird.yaml -- sh -c 'mockingbird seed-fixtures … && PAT_1=mock node express.js'`, then the 14 card requests.
 

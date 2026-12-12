@@ -1,5 +1,11 @@
 # Trial: Stripe accept-a-payment, Java server
 
+**Status (2026-12-12):** 6/6 with the model on 2026-12-12 (`main` `2f3b8bbc`, a fresh agent given the prompt below), the same as model off. See the [status table](README.md#status-2026-12-12).
+
+**Prompt** of the 2026-12-12 run, verbatim (for a run with no model, leave out the sentence naming the model):
+
+> Mock the Stripe API with Mockingbird for the Java server in custom-payment-flow/server/java, so I can run it and the custom-payment-flow tests in spec/ locally without a Stripe account. Serve the endpoints with OpenRouter model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY. Use ports between 33000 and 33999 for anything you start, except the app itself, which uses 4242. When done, tell me how to run the server and the tests against the mock.
+
 [stripe-samples/accept-a-payment](https://github.com/stripe-samples/accept-a-payment) at `1a57c3b`, `custom-payment-flow/server/java`: Spark Java 2.9, `stripe-java` 31.2.0, `java-dotenv`. The same sample's Node server was the first field trial; this run puts the Java server on the same mock and the same flows, and re-runs the Node server beside it.
 
 | | |

@@ -1,5 +1,7 @@
 # Trial: healthchecks (Python, Django)
 
+**Status (2026-12-12):** 10/10 with the model on 2026-12-12 (`main` `2f3b8bbc`, a fresh agent given the prompt of the [holdout rerun](#holdout-rerun-2026-11-11-a-fresh-claude-code-given-one-prompt)), the same as model off. See the [status table](README.md#status-2026-12-12).
+
 [healthchecks/healthchecks](https://github.com/healthchecks/healthchecks) at `f6c46b5`: a cron-job monitoring service (Django 6.1, about 9k stars). When a check goes down, `manage.py sendalerts` notifies every channel attached to it through the integration's HTTP API, with `pycurl`.
 
 | | |

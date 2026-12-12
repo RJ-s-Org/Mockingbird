@@ -6,6 +6,11 @@ official `stripe` SDK and accepts Stripe webhooks, verifying `Stripe-Signature` 
 `https://api.stripe.com`, and the tests send it through `mockingbird proxy` to the
 [Stripe example](../../apis/stripe)'s contract.
 
+**Trial status (2026-12-12):** a fresh Claude Code agent, given one prompt and only the
+Mockingbird plugin, built the Stripe mock for this app. The 3 tests then passed with the model
+on, as they did with it off ([trial](../../../docs/trials/stripe-example-apps-offline.md),
+[status table](../../../docs/trials/README.md#status-2026-12-12)).
+
 | File | |
 | --- | --- |
 | [`app.py`](app.py) | `POST /checkout`, `POST /webhook`, `GET /events` |

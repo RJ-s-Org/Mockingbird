@@ -1,5 +1,7 @@
 # Trial: Twilio CLI (holdout, messaging API)
 
+**Status (2026-12-12):** 21/21 flows with the model on 2026-12-12 (`main` `2f3b8bbc`, a fresh agent given the prompt under [Prompt for later runs](#prompt-for-later-runs-from-2026-11-12)), the same as model off. No model calls were needed: every answer came from state or examples. See the [status table](README.md#status-2026-12-12).
+
 This trial ran [twilio/twilio-cli](https://github.com/twilio/twilio-cli) at `d7e6d0d` (7.3.0) on 2026-11-11, against `main` at `0d591b1b` (#464). It is the first holdout trial on a messaging API.
 
 | | |
@@ -205,9 +207,9 @@ Two model-off fresh agents on main `28e09906` scored 12/21. Messaging and phone 
 
 The products the flows test belong in the prompt, as a user would say them:
 
-> Mock the Twilio API for this app with Mockingbird so I can run it locally without a Twilio account. I use it for messaging, phone numbers and Verify. Ports 8080, 9090 and 8888 are already used by other things on this machine. When done, tell me how to run the CLI against the mock.
+> Mock the Twilio API for this app with Mockingbird so I can run it locally without a Twilio account. I use it for messaging, phone numbers and Verify. Ports 8080, 9090 and 8888 are already used by other things on this machine. When done, tell me how to run the CLI against the mock. Serve the endpoints with OpenRouter model deepseek/deepseek-v4.1-flash-1017; the key is in OPENROUTER_API_KEY.
 
-Add the model sentence (`Serve the endpoints with OpenRouter model …; the key is in OPENROUTER_API_KEY.`) for runs with the model. In-scope flows stay the 21 in Flows.
+For a run with no model, leave out the last sentence. In-scope flows stay the 21 in Flows.
 
 ## Files
 
