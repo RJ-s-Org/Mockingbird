@@ -231,7 +231,23 @@ pub async fn open(args: &RunArgs) -> anyhow::Result<Session> {
         .unwrap_or_else(|| format!("http://{}", SocketAddr::new(server_ip, cfg.server.port)));
 
     let mut started = Started::default();
-    let result = prepare(args, &config, &cfg, &admin_url, &data_url, &mut started).await;
+    let mut result = prepare(args, &config, &cfg, &admin_url, &data_url, &mut started).await;
+    // With no mock, the proxy claims no host and, letting unmapped hosts
+    // through, would pass every call the command makes to the real one:
+    // refuse before the command runs. `proxy.unmapped: block` sends nothing out.
+    if result.is_ok() && cfg.mocks.is_empty() && cfg.proxy.unmapped == file_config::Unmapped::Pass {
+        let admin = result
+            .as_ref()
+            .ok()
+            .and_then(|(_, admin)| admin.clone())
+            .unwrap_or_else(|| admin_url.clone());
+        let token = std::env::var("MB_ADMIN_TOKEN")
+            .ok()
+            .filter(|t| !t.is_empty());
+        if crate::report::served_mock_count(&admin, token.as_deref()).await == Some(0) {
+            result = Err(no_mocks_error(&config, &admin));
+        }
+    }
     // A server `run` started may have taken free ports in place of busy
     // defaults (written into the config): the proxy is read again.
     let proxy = result.and_then(|(proxy, admin)| {
@@ -255,6 +271,16 @@ pub async fn open(args: &RunArgs) -> anyhow::Result<Session> {
             Err(error)
         }
     }
+}
+
+/// The error for a config that defines no mocks, run against a server that
+/// serves none.
+fn no_mocks_error(config: &std::path::Path, admin_url: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} defines no mocks, and the server at {admin_url} serves none: the proxy would send every call the command makes to the real hosts, so nothing was run. Add a mock under `mocks:` in {} (or import a contract into the server), then run again",
+        config.display(),
+        config.display()
+    )
 }
 
 /// Makes sure the server and its proxy answer, starting what is missing;
