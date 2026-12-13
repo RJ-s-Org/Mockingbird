@@ -18,7 +18,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde-saphyr = "2.0"
-jsonschema = { version = "0.60", default-features = false }
+jsonschema = { version = "0.61", default-features = false }
 rand = "0.10"
 regex = "1.13"
 regex-syntax = "0.8"
@@ -65,23 +65,23 @@ quick-xml = "0.42.0"
 zip = { version = "9.0.3", default-features = false, features = ["deflate"] }
 tar = "0.4.46"
 flate2 = "1.1.10"
-json-patch = { version = "4", default-features = false }
+json-patch = { version = "5", default-features = false }
 humantime-serde = "1"
 cron = "0.17.0"
 # Plain TCP only: the TLS features pull rustls-webpki 0.102, which has open
 # advisories (MQTT over TLS is refused at config validation instead).
 rumqttc = { version = "0.25.1", default-features = false }
 lapin = "4.12.2"
-rdkafka = { version = "0.39.0", default-features = false, features = ["cmake-build", "tokio", "libz-static", "ssl-vendored"] }
-notify = "8"
-notify-debouncer-full = "0.7"
+rdkafka = { version = "0.40.0", default-features = false, features = ["cmake-build", "tokio", "libz-static", "ssl-vendored"] }
+notify = "9"
+notify-debouncer-full = "0.8"
 utoipa = { version = "6", features = ["axum_extras", "chrono", "uuid"] }
 subtle = "2"
 aws-lc-rs = "1.19"
 hmac = "0.13"
 rust-embed = { version = "8.13", features = ["debug-embed", "mime-guess"] }
 openidconnect = { version = "4.0", default-features = false }
-jsonwebtoken = { version = "11.1", features = ["aws_lc_rs"] }
+jsonwebtoken = { version = "12.0", features = ["aws_lc_rs"] }
 rsa = { version = "0.9", features = ["pem"] }
 redis = { version = "1.7.1", default-features = false, features = ["tokio-comp", "connection-manager", "tokio-rustls-comp", "script"] }
 pdf-extract = "0.12.1"
@@ -90,7 +90,7 @@ scraper = "0.29"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 url = "2.5"
 ipnet = "2.12"
-axum-server = { version = "0.8.0", default-features = false, features = ["tls-rustls-no-provider"] }
+axum-server = { version = "0.9.2", default-features = false, features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
