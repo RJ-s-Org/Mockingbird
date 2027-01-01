@@ -44,7 +44,7 @@ uuid.workspace = true
 http-body-util.workspace = true
 mb-auth = { workspace = true, features = ["testing"] }
 mb-llm = { workspace = true, features = ["testing"] }
-metrics-util = { version = "0.20", default-features = false, features = ["debugging"] }
+metrics-util = { version = "0.21", default-features = false, features = ["debugging"] }
 sqlx.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

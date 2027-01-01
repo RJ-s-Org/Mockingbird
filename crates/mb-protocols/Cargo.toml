@@ -93,7 +93,7 @@ mb-llm = { workspace = true, features = ["testing"] }
 # The router this crate replaced, to check it routes every route set it
 # accepted the same way (tests/it/routing.rs).
 matchit.workspace = true
-metrics-util = { version = "0.20", default-features = false, features = ["debugging"] }
+metrics-util = { version = "0.21", default-features = false, features = ["debugging"] }
 rumqttd.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
